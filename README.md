@@ -1,20 +1,20 @@
 # LocalAI (Yelp Demo)
 
-Vite + React SPA for local business discovery. Home and Explore post `POST /api/search`, which loads the live Zeus catalog and runs one agent turn. Business details still read the bundled sample catalog in `frontend/src/data/catalog.json` (100 businesses; the first is Trend Eye Care). Photos are static files under `frontend/public/business-images`. Ask AI posts the same search route with insight synthesis.
+Vite + React SPA for local business discovery. Home is the ask screen. It posts `POST /api/search` and keeps the written reply in the chat, with places for the latest reply in the rail. Explore posts the same route for a catalog search. Business details still read the bundled sample catalog in `frontend/src/data/catalog.json` (100 businesses; the first is Trend Eye Care). Photos are static files under `frontend/public/business-images`.
 
-Home, Explore, and Ask AI need the API process, a Zeus URL, and `LLM_API_KEY`.
+Home and Explore need the API process, a Zeus URL, and `LLM_API_KEY`.
 
 ## Features
 
-- Home and Explore search the live Zeus catalog through `POST /api/search`
-- Business cards (rating, categories, price, hours, open/closed) and a Leaflet map on Explore
-- Explore filters for open now, price (`$`–`$$$$`), and category
-- Ask AI keeps a multi-turn chat. A follow-up that says “which”, “those”, “these”, “them”, “narrow”, or “only” searches inside the previous turn’s results. A query containing “open” keeps places marked open
-- Ask AI **AI summary** switch: on writes a short summary above the cards; off shows the matching places only
-- Business page with a photo carousel, three generated review blurbs, and a generated good / bad / best-for summary
+- Home is the ask screen. An empty visit shows the hero, the summary chip, the composer, and four starters. The first send stays on the page and opens the chat and the rail
+- The written reply stays in the chat. Places for the latest reply sit in the rail
+- AI summary on writes that reply in the bubble. Summary off shows how many places came back, and the rail still lists them
+- Follow-ups keep the same chat. A follow-up that says “which”, “those”, “these”, “them”, “narrow”, or “only” searches inside the previous turn’s results. A query containing “open” keeps places marked open
+- Explore and the business page use the same chrome. Explore searches the live catalog through `POST /api/search` and keeps open, price (`$`–`$$$$`), and category filters, the area summary, the result grid, and a Leaflet map
+- Business page with a photo gallery, reviews, a good / bad / best-for insight, a map, and Ask about this place
 - Header count is the number of `Business` documents in the database
 
-Home and Explore search goes through `frontend/src/api/client.ts` to `POST /api/search`. Suggestions, reviews, and insights in that file still use the sample catalog. The SearchBar can debounce a local typeahead (`enableSuggest`), and no page turns that on.
+Home and Explore go through `frontend/src/api/client.ts` to `POST /api/search`. Suggestions, reviews, and insights in that file still use the sample catalog. The SearchBar can debounce a local typeahead (`enableSuggest`), and no page turns that on.
 
 ## Prerequisites
 
@@ -97,7 +97,7 @@ These match businesses in the 100-row catalog (Coffee & Tea, parks, Philadelphia
 1. `coffee in Philadelphia`
 2. `italian dinner`
 3. `parks in Tampa`
-4. On Ask AI, follow up with `which of these are open?`
+4. On the ask screen, follow up with `which of these are open?`
 
 ## Catalog and photos
 
@@ -179,7 +179,7 @@ cd demo_yelp
 docker build -f Dockerfile.frontend -t local-guide-frontend .
 ```
 
-nginx still proxies `/api/` and `/static/` to `BACKEND_UPSTREAM`. Home, Explore, and Ask AI post `/api/search` through that proxy. Business detail does not.
+nginx still proxies `/api/` and `/static/` to `BACKEND_UPSTREAM`. Home and Explore post `/api/search` through that proxy. Business detail does not.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
@@ -197,7 +197,7 @@ demo_yelp/
 │   ├── src/data/catalog.json
 │   ├── src/api/client.ts     # Zeus search, sample reviews, insight
 │   └── public/business-images/
-├── src/local_guide/          # FastAPI + Zeus client (Home, Explore, Ask AI)
+├── src/local_guide/          # FastAPI + Zeus client (ask screen and Explore)
 ├── scripts/                  # Demo import, JSON field helper, image upload / finalize
 ├── docker/                   # nginx template for Dockerfile.frontend
 ├── Dockerfile.frontend
@@ -222,7 +222,7 @@ demo_yelp/
 | GET | `/api/business/{id}/reviews` | Reviews via V2 `find` |
 | POST | `/api/business/{id}/insight` | AI review summary |
 
-Home, Explore, and Ask AI call the agent. Open the SPA with `?debug=true` (`1`, `yes`, and `on` count too). That loads `zeus_client_chat_trace/latest` from the CDN. The lightning toggle is bottom-left. Hub for that panel is `http://zeus-dev.local:9091`, not public Zeus `:8080`. A truthy debug flag on `POST /api/search` sets rewind for that turn only and the chat page mounts one Turn traces card. Home and Explore use the live Zeus catalog and do not mount a trace card. Suggest and business detail stay on the local catalog.
+Home (the ask screen) and Explore call the agent. Open the SPA with `?debug=true` (`1`, `yes`, and `on` count too). That loads `zeus_client_chat_trace/latest` from the CDN. The lightning toggle is bottom-left. Hub for that panel is `http://zeus-dev.local:9091`, not public Zeus `:8080`. A truthy debug flag on `POST /api/search` sets rewind for that turn only and the ask screen mounts one Turn traces card. Explore uses the live Zeus catalog. Suggest and business detail stay on the local catalog and do not mount a trace card.
 
 The script URL is `https://koten-static-cdn.nyc3.cdn.digitaloceanspaces.com/zeus_client_chat_trace/latest/zeus_client_chat_trace.js`. `scripts/vendor_trace.sh` is an obsolete stub and exits with an error. The bundle is not vendored into `src/local_guide/static/`.
 

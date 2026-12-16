@@ -84,9 +84,15 @@ export default function SearchResultsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1280px] px-4 md:px-10 py-6 md:py-8">
-      <div className="flex flex-col md:flex-row md:items-center gap-4 justify-between">
-        <h1 className="text-2xl font-bold">Explore</h1>
+    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+      <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+        <div>
+          <h1 className="photo-label text-3xl font-semibold tracking-tight">Explore</h1>
+          <p className="photo-label mt-2 max-w-xl text-sm leading-6">
+            Search the live catalog. Open, price, and category filters narrow these results, and the map
+            plots the places that remain.
+          </p>
+        </div>
         <SearchBar value={query} onChange={setQuery} onSubmit={run} loading={loading} />
       </div>
 
@@ -116,7 +122,7 @@ export default function SearchResultsPage() {
         </div>
       )}
 
-      <div className="mt-6 grid lg:grid-cols-12 gap-6">
+      <div className="mt-6 grid gap-6 rounded-card bg-surface/95 p-4 lg:grid-cols-12">
         <div className="lg:col-span-7 space-y-4">
           {noApiResults || filtersHideAll || emptyBrowse ? (
             <EmptyState
@@ -125,7 +131,7 @@ export default function SearchResultsPage() {
                 emptyBrowse
                   ? "Try a natural-language query above."
                   : noApiResults
-                    ? "No matching businesses for this query. Try different wording or Ask AI."
+                    ? "No matching businesses for this query. Try different wording."
                     : "Try a new natural-language query or clear filters."
               }
             />

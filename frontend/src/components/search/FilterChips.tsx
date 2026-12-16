@@ -1,4 +1,6 @@
-import type { UiBusiness } from "../../api/types";
+import { filterBusinesses } from "../../lib/exploreView";
+
+export { filterBusinesses };
 
 type Props = {
   openOnly: boolean;
@@ -10,34 +12,21 @@ type Props = {
   categories: string[];
 };
 
-export function filterBusinesses(
-  items: UiBusiness[],
-  opts: { openOnly: boolean; price: string | null; category: string }
-) {
-  return items.filter((b) => {
-    if (opts.openOnly && b.isOpen === false) return false;
-    if (opts.price && b.priceLabel !== opts.price) return false;
-    if (
-      opts.category &&
-      !b.categories.toLowerCase().includes(opts.category.toLowerCase())
-    )
-      return false;
-    return true;
-  });
+function pill(active: boolean) {
+  return active
+    ? "h-10 rounded-full bg-accent px-4 text-sm font-medium text-accent-fg"
+    : "h-10 rounded-full border border-line bg-surface px-4 text-sm font-medium text-muted hover:text-ink";
 }
 
 export default function FilterChips(props: Props) {
   const prices = ["$", "$$", "$$$", "$$$$"];
   return (
-    <div className="flex flex-wrap gap-2 items-center">
+    <div className="flex flex-wrap gap-2 items-center" role="group" aria-label="Filters">
       <button
         type="button"
+        aria-pressed={props.openOnly}
         onClick={() => props.setOpenOnly(!props.openOnly)}
-        className={`px-3 py-1.5 rounded-full text-sm border ${
-          props.openOnly
-            ? "bg-secondary text-on-secondary border-secondary"
-            : "bg-surface-container-lowest border-outline-variant text-on-surface"
-        }`}
+        className={pill(props.openOnly)}
       >
         Open Now
       </button>
@@ -45,12 +34,9 @@ export default function FilterChips(props: Props) {
         <button
           key={p}
           type="button"
+          aria-pressed={props.price === p}
           onClick={() => props.setPrice(props.price === p ? null : p)}
-          className={`px-3 py-1.5 rounded-full text-sm border font-mono ${
-            props.price === p
-              ? "bg-primary text-on-primary border-primary"
-              : "bg-surface-container-lowest border-outline-variant"
-          }`}
+          className={pill(props.price === p)}
         >
           {p}
         </button>
@@ -59,14 +45,9 @@ export default function FilterChips(props: Props) {
         <button
           key={c}
           type="button"
-          onClick={() =>
-            props.setCategory(props.category === c ? "" : c)
-          }
-          className={`px-3 py-1.5 rounded-full text-sm border ${
-            props.category === c
-              ? "bg-primary-container text-on-primary border-primary-container"
-              : "bg-surface-container-low border-outline-variant/50 text-on-surface-variant"
-          }`}
+          aria-pressed={props.category === c}
+          onClick={() => props.setCategory(props.category === c ? "" : c)}
+          className={pill(props.category === c)}
         >
           {c}
         </button>

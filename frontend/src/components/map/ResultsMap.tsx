@@ -2,6 +2,7 @@ import { MapContainer, TileLayer, Marker, Popup, useMap } from "react-leaflet";
 import { useEffect } from "react";
 import type { UiBusiness } from "../../api/types";
 import L from "leaflet";
+import { EXPLORE_TILE_ATTRIBUTION, EXPLORE_TILE_URL, mapPoints } from "../../lib/exploreView";
 
 const defaultIcon = L.icon({
   iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
@@ -34,9 +35,8 @@ export default function ResultsMap({
   /** Shorter map for detail sidebar (h-48). */
   compact?: boolean;
 }) {
-  const points = items
-    .filter((b) => b.latitude != null && b.longitude != null)
-    .map((b) => [b.latitude!, b.longitude!] as [number, number]);
+  const plotted = mapPoints(items);
+  const points = plotted.map((row) => [row.lat, row.lng] as [number, number]);
 
   const minH = compact ? "min-h-[12rem]" : "min-h-[320px]";
   const wrapMin = compact ? "min-h-[12rem]" : "min-h-[320px]";
@@ -45,7 +45,7 @@ export default function ResultsMap({
   if (!points.length) {
     return (
       <div
-        className={`h-full ${emptyMin} rounded-2xl bg-surface-container flex items-center justify-center text-on-surface-variant text-sm p-6 text-center`}
+        className={`h-full ${emptyMin} rounded-card bg-surface flex items-center justify-center text-muted text-sm p-6 text-center`}
       >
         No map coordinates in these results. List view still works.
       </div>
@@ -55,7 +55,7 @@ export default function ResultsMap({
   return (
     <div
       className={`h-full ${wrapMin} ${
-        compact ? "rounded-none border-0" : "rounded-2xl border border-outline-variant/40"
+        compact ? "rounded-none border-0" : "rounded-card border border-line"
       } overflow-hidden`}
     >
       <MapContainer
@@ -64,21 +64,16 @@ export default function ResultsMap({
         scrollWheelZoom={!compact}
         className={`h-full ${minH}`}
       >
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a>'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
+        <TileLayer attribution={EXPLORE_TILE_ATTRIBUTION} url={EXPLORE_TILE_URL} />
         <FitBounds points={points} />
-        {items.map((b) =>
-          b.latitude != null && b.longitude != null ? (
-            <Marker key={b.id} position={[b.latitude, b.longitude]} icon={defaultIcon}>
-              <Popup>
-                <strong>{b.title}</strong>
-                {b.categories ? <div>{b.categories}</div> : null}
-              </Popup>
-            </Marker>
-          ) : null
-        )}
+        {plotted.map(({ item: b, lat, lng }) => (
+          <Marker key={b.id} position={[lat, lng]} icon={defaultIcon}>
+            <Popup>
+              <strong>{b.title}</strong>
+              {b.categories ? <div>{b.categories}</div> : null}
+            </Popup>
+          </Marker>
+        ))}
       </MapContainer>
     </div>
   );

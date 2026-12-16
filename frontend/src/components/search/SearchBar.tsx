@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { Loader2, Search } from "lucide-react";
 import { fetchSuggest } from "../../api/client";
 import type { BusinessCard, SuggestResponse } from "../../api/types";
 
@@ -151,9 +152,9 @@ export default function SearchBar({
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
           disabled={loading}
-          className={`w-full rounded-2xl bg-surface-container-lowest border border-outline-variant/40 card-shadow
-            pl-5 pr-16 text-on-surface placeholder:text-on-surface-variant/70
-            focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2
+          className={`w-full rounded-composer border border-line bg-surface shadow-composer
+            pl-5 pr-16 text-ink placeholder:text-faint
+            focus:outline-none focus:border-ring
             ${large ? "h-14 text-base" : "h-12 text-sm"}`}
           autoComplete="off"
         />
@@ -161,13 +162,12 @@ export default function SearchBar({
           type="submit"
           disabled={loading || !value.trim()}
           aria-label="Search"
-          className="absolute right-2 top-1/2 -translate-y-1/2 h-10 w-10 rounded-xl ai-gradient text-white
-            flex items-center justify-center disabled:opacity-50 shadow-md"
+          className="absolute right-2 top-1/2 -translate-y-1/2 grid size-10 place-items-center rounded-control bg-accent text-accent-fg disabled:bg-line disabled:text-faint"
         >
           {loading ? (
-            <span className="material-symbols-outlined animate-spin text-[20px]">progress_activity</span>
+            <Loader2 className="size-5 animate-spin" strokeWidth={2.25} />
           ) : (
-            <span className="material-symbols-outlined text-[20px]">search</span>
+            <Search className="size-5" strokeWidth={2.25} />
           )}
         </button>
       </form>
@@ -176,8 +176,8 @@ export default function SearchBar({
         <ul
           id={listId}
           role="listbox"
-          className="absolute left-0 right-0 top-full z-50 mt-2 w-full max-h-80 overflow-auto rounded-2xl border border-outline-variant/40
-            bg-surface-container-lowest card-shadow text-left"
+          className="absolute left-0 right-0 top-full z-50 mt-2 w-full max-h-80 overflow-auto rounded-card border border-line
+            bg-surface shadow-composer text-left"
         >
           {suggestions.map((s, i) => {
             const title = s.name || s.business_id || "Business";
@@ -194,8 +194,8 @@ export default function SearchBar({
                   id={`${listId}-opt-${i}`}
                   role="option"
                   aria-selected={selected}
-                  className={`w-full px-4 py-3 text-left flex flex-col gap-0.5 border-b border-outline-variant/20 last:border-0
-                    ${selected ? "bg-primary/10" : "hover:bg-surface-container-low"}`}
+                  className={`w-full px-4 py-3 text-left flex flex-col gap-0.5 border-b border-line last:border-0
+                    ${selected ? "bg-accent-soft" : "hover:bg-canvas"}`}
                   onMouseEnter={() => setActive(i)}
                   onMouseDown={(e) => {
                     // prevent input blur before click
@@ -203,16 +203,14 @@ export default function SearchBar({
                     pick(s);
                   }}
                 >
-                  <span className="font-semibold text-on-surface truncate">{title}</span>
-                  {meta && (
-                    <span className="text-xs text-on-surface-variant font-mono truncate">{meta}</span>
-                  )}
+                  <span className="font-semibold text-accent truncate">{title}</span>
+                  {meta && <span className="text-xs text-muted truncate">{meta}</span>}
                 </button>
               </li>
             );
           })}
           {suggestLoading && (
-            <li className="px-4 py-2 text-xs text-on-surface-variant font-mono">Updating…</li>
+            <li className="px-4 py-2 text-xs text-muted">Updating…</li>
           )}
         </ul>
       )}

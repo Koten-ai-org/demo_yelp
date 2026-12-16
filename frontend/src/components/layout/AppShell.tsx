@@ -1,30 +1,25 @@
-import { Outlet } from "react-router-dom";
 import { useEffect, useState } from "react";
+import { Sparkles } from "lucide-react";
+import { Outlet } from "react-router-dom";
 import { fetchHealth } from "../../api/client";
+import { formatCorpusLabel, shellChrome } from "../../lib/askFace";
 import { DebugNavLink } from "../../lib/debugQuery";
 import { setCorpusFromHealth } from "../../state/corpus";
 
-const linkClass = ({ isActive }: { isActive: boolean }) =>
-  `flex flex-col items-center gap-0.5 text-xs font-medium ${
-    isActive ? "text-primary" : "text-on-surface-variant hover:text-primary"
-  }`;
-
 export default function AppShell() {
-  const [chromeLabel, setChromeLabel] = useState("Local guide");
+  const chrome = shellChrome();
+  const [chromeLabel, setChromeLabel] = useState("");
 
   useEffect(() => {
     let cancelled = false;
     fetchHealth()
-      .then((h) => {
+      .then((health) => {
         if (cancelled) return;
-        setCorpusFromHealth(h || {});
-        if (typeof h?.business_count === "number" && h.business_count > 0) {
-          const noun = (h.corpus_label || "businesses").trim() || "businesses";
-          setChromeLabel(`${h.business_count.toLocaleString()} ${noun}`);
-        }
+        setCorpusFromHealth(health || {});
+        setChromeLabel(formatCorpusLabel(health || {}));
       })
       .catch(() => {
-        /* chrome still renders without a catalog count */
+        /* The bar still renders without a catalog count. */
       });
     return () => {
       cancelled = true;
@@ -32,55 +27,44 @@ export default function AppShell() {
   }, []);
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="sticky top-0 z-30 bg-surface-container-lowest/90 backdrop-blur border-b border-outline-variant/30">
-        <div className="mx-auto max-w-[1280px] px-4 md:px-10 h-16 flex items-center justify-between">
-          <DebugNavLink to="/" className="flex items-center gap-2">
-            <span className="w-9 h-9 rounded-xl ai-gradient flex items-center justify-center text-white">
-              <span className="material-symbols-outlined text-[20px]">auto_awesome</span>
+    <div className="flex h-svh flex-col overflow-hidden">
+      <a className="skip-link" href="#content">
+        Skip to content
+      </a>
+      <header className="glass-thick z-20 shrink-0 border-b-0">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+          <DebugNavLink to="/" className="flex min-w-0 items-center gap-2.5">
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent text-accent-fg">
+              <Sparkles className="size-4" strokeWidth={2.25} />
             </span>
-            <div>
-              <div className="font-bold text-lg text-primary leading-none">LocalAI</div>
-              <div className="text-[10px] font-mono uppercase tracking-wider text-on-surface-variant">
-                Discover Local
-              </div>
-            </div>
+            <span className="min-w-0">
+              <span className="block text-base font-semibold leading-5 tracking-tight text-accent">
+                {chrome.brand}
+              </span>
+              <span className="hidden text-xs font-medium tracking-widest text-faint sm:block">
+                {chrome.kicker}
+              </span>
+            </span>
           </DebugNavLink>
-          <nav className="hidden md:flex items-center gap-6">
-            <DebugNavLink to="/" className={linkClass} end>
-              Home
-            </DebugNavLink>
-            <DebugNavLink to="/search" className={linkClass}>
-              Explore
-            </DebugNavLink>
-            <DebugNavLink to="/chat" className={linkClass}>
-              Ask AI
-            </DebugNavLink>
-          </nav>
-          <div className="text-xs text-on-surface-variant font-mono hidden sm:block text-right">
-            {chromeLabel}
+          <div className="flex items-center gap-4">
+            {chrome.links.map((link) => (
+              <DebugNavLink
+                key={link.to}
+                to={link.to}
+                className={({ isActive }) =>
+                  `text-sm font-medium ${isActive ? "text-accent" : "text-muted hover:text-ink"}`
+                }
+              >
+                {link.label}
+              </DebugNavLink>
+            ))}
+            {chromeLabel ? <p className="text-sm text-muted">{chromeLabel}</p> : null}
           </div>
         </div>
       </header>
-
-      <main className="flex-1">
+      <main id="content" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <Outlet />
       </main>
-
-      <nav className="md:hidden sticky bottom-0 z-30 bg-surface-container-lowest border-t border-outline-variant/30 px-6 py-2 flex justify-around">
-        <DebugNavLink to="/" className={linkClass} end>
-          <span className="material-symbols-outlined">home</span>
-          Home
-        </DebugNavLink>
-        <DebugNavLink to="/search" className={linkClass}>
-          <span className="material-symbols-outlined">explore</span>
-          Explore
-        </DebugNavLink>
-        <DebugNavLink to="/chat" className={linkClass}>
-          <span className="material-symbols-outlined">auto_awesome</span>
-          Ask AI
-        </DebugNavLink>
-      </nav>
     </div>
   );
 }
