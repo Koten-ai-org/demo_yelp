@@ -257,17 +257,6 @@ export function reduceAsk<T>(state: AskState<T>, action: AskAction<T>): AskState
   }
 }
 
-export function shellChrome() {
-  return {
-    brand: "LocalAI",
-    kicker: "DISCOVER LOCAL",
-    links: [{ label: "Explore", to: "/search" }],
-    showHome: false,
-    showAskAi: false,
-    showTabBar: false,
-  };
-}
-
 export function formatCorpusLabel(health: {
   business_count?: number | null;
   corpus_label?: string | null;
@@ -275,21 +264,6 @@ export function formatCorpusLabel(health: {
   if (typeof health.business_count !== "number" || !(health.business_count > 0)) return "";
   const noun = (health.corpus_label || "businesses").trim() || "businesses";
   return `${health.business_count.toLocaleString()} ${noun}`;
-}
-
-/** `/chat` becomes `/` with the query string and location state unchanged. */
-export function redirectedAskLocation(input: {
-  pathname: string;
-  search: string;
-  hash?: string;
-  state?: unknown;
-}): { pathname: string; search: string; hash: string; state: unknown } {
-  const hash = input.hash ?? "";
-  const state = input.state ?? null;
-  if (input.pathname !== "/chat") {
-    return { pathname: input.pathname, search: input.search, hash, state };
-  }
-  return { pathname: "/", search: input.search, hash, state };
 }
 
 export function askAboutPlaceTarget(name: string): {

@@ -1,23 +1,16 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import AppShell from "./components/layout/AppShell";
-import { redirectedAskLocation } from "./lib/askFace";
 import AskPage from "./pages/AskPage";
 import BusinessDetailsPage from "./pages/BusinessDetailsPage";
 import SearchResultsPage from "./pages/SearchResultsPage";
 
 function ChatRedirect() {
   const loc = useLocation();
-  const next = redirectedAskLocation({
-    pathname: loc.pathname,
-    search: loc.search,
-    hash: loc.hash,
-    state: loc.state,
-  });
   return (
     <Navigate
-      to={{ pathname: next.pathname, search: next.search, hash: next.hash }}
+      to={{ pathname: "/", search: loc.search, hash: loc.hash }}
       replace
-      state={next.state}
+      state={loc.state}
     />
   );
 }

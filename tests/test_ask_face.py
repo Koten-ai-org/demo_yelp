@@ -55,22 +55,17 @@ def test_body_cafe_photo_is_not_overflow_hidden():
 
 def test_shell_shows_localai_count_and_explore_without_old_nav():
     shell = (ROOT / "frontend/src/components/layout/AppShell.tsx").read_text()
-    assert "shellChrome" in shell
+    assert "shellChrome" not in shell
     assert "formatCorpusLabel" in shell
+    assert "LocalAI" in shell
+    assert "DISCOVER LOCAL" in shell
+    assert "Explore" in shell
+    assert 'to="/search"' in shell
     assert "Ask AI" not in shell
-    assert "Home" not in shell
+    assert ">Home<" not in shell
     assert "sticky bottom-0" not in shell
     node_eval(
         """
-        const chrome = ask.shellChrome();
-        assert(chrome.brand === "LocalAI", "brand");
-        assert(chrome.kicker === "DISCOVER LOCAL", "kicker");
-        assert(chrome.links.length === 1, "one link");
-        assert(chrome.links[0].label === "Explore", "explore label");
-        assert(chrome.links[0].to === "/search", "explore path");
-        assert(chrome.showHome === false, "no home");
-        assert(chrome.showAskAi === false, "no ask ai");
-        assert(chrome.showTabBar === false, "no tab bar");
         const label = ask.formatCorpusLabel({ business_count: 12, corpus_label: "businesses" });
         assert(label === "12 businesses", label);
         assert(ask.formatCorpusLabel({ business_count: 0 }) === "", "empty count");
@@ -200,28 +195,16 @@ def test_follow_up_replaces_rail_and_keeps_earlier_summary():
 
 def test_chat_redirect_keeps_debug_query_and_location_state():
     app = (ROOT / "frontend/src/App.tsx").read_text()
-    assert "redirectedAskLocation" in app
+    assert "redirectedAskLocation" not in app
     assert 'path="/chat"' in app
     assert "AskPage" in app
     assert "LandingPage" not in app
     assert "ConversationalSearchPage" not in app
-    node_eval(
-        """
-        const next = ask.redirectedAskLocation({
-          pathname: "/chat",
-          search: "?debug=true",
-          hash: "",
-          state: { seedQuery: "donuts in Tampa", autoSend: true },
-        });
-        assert(next.pathname === "/", next.pathname);
-        assert(next.search === "?debug=true", next.search);
-        assert(next.state.seedQuery === "donuts in Tampa", "seed");
-        assert(next.state.autoSend === true, "autoSend");
-        const other = ask.redirectedAskLocation({ pathname: "/search", search: "?debug=true", state: { q: 1 } });
-        assert(other.pathname === "/search", "search stays");
-        assert(other.state.q === 1, "other state");
-        """
-    )
+    redirect = app.split("function ChatRedirect()", 1)[1].split("export default function App", 1)[0]
+    assert 'pathname: "/"' in redirect
+    assert "loc.search" in redirect
+    assert "loc.hash" in redirect
+    assert "state={loc.state}" in redirect
 
 
 def test_explore_filters_and_map_points():
@@ -376,7 +359,6 @@ def test_phone_panes_switch_and_there_is_no_tab_bar():
         assert(ask.splitPaneClass("places", "places") === "flex", "places on");
         assert(ask.splitPaneClass("places", "chat") === "hidden lg:flex", "chat off");
         assert(ask.splitPaneClass("chat", "chat") === "flex", "chat on");
-        assert(ask.shellChrome().showTabBar === false, "no tab bar");
         """
     )
 

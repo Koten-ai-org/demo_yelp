@@ -56,8 +56,7 @@ def test_spa_navigations_keep_a_truthy_debug_query() -> None:
         assert f'"{token}"' in helper
     pages = {
         "frontend/src/components/layout/AppShell.tsx": "DebugNavLink",
-        "frontend/src/pages/LandingPage.tsx": "useDebugNavigate",
-        "frontend/src/pages/ConversationalSearchPage.tsx": "useDebugNavigate",
+        "frontend/src/pages/AskPage.tsx": "useDebugNavigate",
         "frontend/src/pages/BusinessDetailsPage.tsx": "DebugLink",
         "frontend/src/components/results/BusinessCard.tsx": "DebugLink",
     }
@@ -67,8 +66,9 @@ def test_spa_navigations_keep_a_truthy_debug_query() -> None:
         assert marker in text
 
 
-def test_home_and_explore_search_zeus_without_a_trace_card() -> None:
-    chat = _text("frontend/src/pages/ConversationalSearchPage.tsx")
+def test_ask_mounts_the_trace_card_and_explore_does_not() -> None:
+    chat = _text("frontend/src/pages/AskPage.tsx")
+    explore = _text("frontend/src/pages/SearchResultsPage.tsx")
     client = _text("frontend/src/api/client.ts")
     assert "agentSearch" in chat
     assert "appendTraceCard" in chat
@@ -77,10 +77,8 @@ def test_home_and_explore_search_zeus_without_a_trace_card() -> None:
     assert 'fetch("/api/search"' in client
     assert "ai_process_result" in client
     assert "appendTraceCard" not in client
-    assert "appendTraceCard" not in _text("frontend/src/pages/LandingPage.tsx")
-    assert "appendTraceCard" not in _text("frontend/src/pages/SearchResultsPage.tsx")
-    assert "agentSearch" not in _text("frontend/src/pages/LandingPage.tsx")
-    assert "agentSearch" not in _text("frontend/src/pages/SearchResultsPage.tsx")
+    assert "appendTraceCard" not in explore
+    assert "agentSearch" not in explore
     search_fn = client.split("export async function search(", 1)[1].split(
         "export async function ", 1
     )[0]

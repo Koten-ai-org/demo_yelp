@@ -2,12 +2,11 @@ import { useEffect, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { Outlet } from "react-router-dom";
 import { fetchHealth } from "../../api/client";
-import { formatCorpusLabel, shellChrome } from "../../lib/askFace";
+import { formatCorpusLabel } from "../../lib/askFace";
 import { DebugNavLink } from "../../lib/debugQuery";
 import { setCorpusFromHealth } from "../../state/corpus";
 
 export default function AppShell() {
-  const chrome = shellChrome();
   const [chromeLabel, setChromeLabel] = useState("");
 
   useEffect(() => {
@@ -39,25 +38,22 @@ export default function AppShell() {
             </span>
             <span className="min-w-0">
               <span className="block text-base font-semibold leading-5 tracking-tight text-accent">
-                {chrome.brand}
+                LocalAI
               </span>
               <span className="hidden text-xs font-medium tracking-widest text-faint sm:block">
-                {chrome.kicker}
+                DISCOVER LOCAL
               </span>
             </span>
           </DebugNavLink>
           <div className="flex items-center gap-4">
-            {chrome.links.map((link) => (
-              <DebugNavLink
-                key={link.to}
-                to={link.to}
-                className={({ isActive }) =>
-                  `text-sm font-medium ${isActive ? "text-accent" : "text-muted hover:text-ink"}`
-                }
-              >
-                {link.label}
-              </DebugNavLink>
-            ))}
+            <DebugNavLink
+              to="/search"
+              className={({ isActive }) =>
+                `text-sm font-medium ${isActive ? "text-accent" : "text-muted hover:text-ink"}`
+              }
+            >
+              Explore
+            </DebugNavLink>
             {chromeLabel ? <p className="text-sm text-muted">{chromeLabel}</p> : null}
           </div>
         </div>
