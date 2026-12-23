@@ -231,7 +231,7 @@ def test_explore_filters_and_map_points():
         const points = explore.mapPoints(price);
         assert(points.length === 1 && points[0].lat === 1 && points[0].lng === 2, "map plots coords only");
         assert(explore.EXPLORE_TILE_URL.includes("openstreetmap.org"), explore.EXPLORE_TILE_URL);
-        assert(explore.RAIL_TILE_URL.includes("basemaps.cartocdn.com"), explore.RAIL_TILE_URL);
+        assert(explore.RAIL_TILE_URL.includes("arcgisonline.com"), explore.RAIL_TILE_URL);
         """
     )
 
@@ -397,15 +397,27 @@ def test_rail_row_has_no_similarity_score():
     assert "RAIL_TILE_URL" in rail
     assert "placeRowMeta" in rail
     lightbox = (ROOT / "frontend/src/components/ask/PlaceLightbox.tsx").read_text()
+    hook = (ROOT / "frontend/src/lib/usePagedReviews.ts").read_text()
+    details = (ROOT / "frontend/src/pages/BusinessDetailsPage.tsx").read_text()
     assert "fetchBusiness" in lightbox
-    assert "fetchReviews" in lightbox
+    assert "usePagedReviews" in lightbox
+    assert "fetchReviews" in hook
+    assert "shouldRequestNextReviewPage" in hook
     assert "Full page" in lightbox
-    assert "REVIEW_PAGE_SIZE" in lightbox
+    assert "REVIEW_PAGE_SIZE" in hook
+    assert "usePagedReviews" in details
+    assert "Load More Reviews" not in details
     node_eval(
         """
         assert(ask.placeRowMeta("Coffee, Tea", "Tampa") === "Coffee · Tampa", "meta");
-        assert(ask.REVIEW_PAGE_SIZE === 3, "page size");
+        assert(ask.REVIEW_PAGE_SIZE === 10, "page size");
+        assert(ask.shouldRequestNextReviewPage({ hasMore: true, loading: false }) === true, "next page");
+        assert(ask.shouldRequestNextReviewPage({ hasMore: false, loading: false }) === false, "end");
+        assert(ask.shouldRequestNextReviewPage({ hasMore: true, loading: true }) === false, "in flight");
         assert(ask.escapePinAttr('A & B "C"') === "A &amp; B &quot;C&quot;", "escape");
+        assert(ask.pinInitials("Margaritas Mexican Restaurant") === "MA", "two letters");
+        assert(ask.pinInitials("El Manjar") === "EL", "leading name");
+        assert(ask.pinInitials("211") === "21", "digits when unnamed");
         assert(ask.NO_MATCH_MESSAGE.includes("Nothing in the catalog is close"), "no match");
         """
     )

@@ -368,7 +368,7 @@ def test_detail_suggest_and_insight_have_no_trace(monkeypatch, client) -> None:
     async def biz(business_id, chat_id=None):
         return {"business": {"name": "Cafe", "business_id": business_id}}
 
-    async def reviews(business_id, limit=20):
+    async def reviews(business_id, limit=20, offset=0):
         return {"business_id": business_id, "reviews": [], "count": 0, "source": "sample"}
 
     async def insight(business_id, chat_id=None):

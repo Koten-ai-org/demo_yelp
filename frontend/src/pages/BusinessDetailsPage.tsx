@@ -5,8 +5,9 @@ import { DebugLink, useDebugNavigate } from "../lib/debugQuery";
 import { ErrorBanner, LoadingBlock } from "../components/common/States";
 import PhotoCarouselModal from "../components/gallery/PhotoCarouselModal";
 import ResultsMap from "../components/map/ResultsMap";
-import { fetchBusiness, fetchInsight, fetchReviews } from "../api/client";
+import { fetchBusinessPage, fetchInsight, isAbortError } from "../api/client";
 import { normalizeBusiness } from "../lib/normalize";
+import { usePagedReviews } from "../lib/usePagedReviews";
 import type {
   BusinessCard,
   InsightResponse,
@@ -14,7 +15,7 @@ import type {
   UiBusiness,
 } from "../api/types";
 
-const REVIEWS_PAGE = 3;
+type ReviewSort = "high" | "low";
 
 export default function BusinessDetailsPage() {
   const { id = "" } = useParams();
@@ -26,24 +27,30 @@ export default function BusinessDetailsPage() {
     seeded ? normalizeBusiness(seeded) : null
   );
   const [insight, setInsight] = useState<InsightResponse | null>(null);
-  const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [loading, setLoading] = useState(!seeded);
   const [insightLoading, setInsightLoading] = useState(true);
-  const [reviewsLoading, setReviewsLoading] = useState(true);
   const [error, setError] = useState("");
   /** Modal carousel index only — hero grid tiles stay fixed at 0/1/2. */
   const [galleryIndex, setGalleryIndex] = useState(0);
   const [galleryOpen, setGalleryOpen] = useState(false);
-  const [reviewsShown, setReviewsShown] = useState(REVIEWS_PAGE);
+  const [reviewSort, setReviewSort] = useState<ReviewSort>("high");
+  const {
+    reviews,
+    initialLoading: reviewsLoading,
+    loadingMore: reviewsLoadingMore,
+    hasMore: hasMoreReviews,
+    note: reviewsNote,
+    sentinelRef: reviewsSentinelRef,
+  } = usePagedReviews(id);
   const [favorited, setFavorited] = useState(false);
   const [shareHint, setShareHint] = useState("");
 
   useEffect(() => {
+    const controller = new AbortController();
     let cancelled = false;
     setGalleryIndex(0);
-    setReviewsShown(REVIEWS_PAGE);
+    setReviewSort("high");
     setInsight(null);
-    setReviews([]);
 
     async function load() {
       if (!id) return;
@@ -52,32 +59,19 @@ export default function BusinessDetailsPage() {
         if (seeded) return;
         setLoading(true);
         try {
-          const data = await fetchBusiness(id);
+          const data = await fetchBusinessPage(id, controller.signal);
           if (!cancelled && data.business) {
             setBiz(normalizeBusiness(data.business as BusinessCard));
           }
         } catch (e) {
-          if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+          if (cancelled || isAbortError(e)) return;
+          setError(e instanceof Error ? e.message : String(e));
         } finally {
           if (!cancelled) setLoading(false);
         }
       })();
 
-      const reviewsP = (async () => {
-        try {
-          setReviewsLoading(true);
-          const rev = await fetchReviews(id, 20);
-          if (!cancelled) {
-            setReviews(Array.isArray(rev.reviews) ? rev.reviews : []);
-          }
-        } catch (e) {
-          if (!cancelled) console.warn(e);
-        } finally {
-          if (!cancelled) setReviewsLoading(false);
-        }
-      })();
-
-      await Promise.all([businessP, reviewsP]);
+      await businessP;
 
       try {
         setInsightLoading(true);
@@ -87,12 +81,9 @@ export default function BusinessDetailsPage() {
           if (ins.business) {
             setBiz((prev) => prev || normalizeBusiness(ins.business as BusinessCard));
           }
-          if (Array.isArray(ins.reviews) && ins.reviews.length > 0) {
-            setReviews((prev) => (prev.length ? prev : ins.reviews));
-          }
         }
       } catch (e) {
-        if (!cancelled) {
+        if (!cancelled && !isAbortError(e)) {
           // insight is optional UX
           console.warn(e);
         }
@@ -103,6 +94,7 @@ export default function BusinessDetailsPage() {
     void load();
     return () => {
       cancelled = true;
+      controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -146,10 +138,10 @@ export default function BusinessDetailsPage() {
     setGalleryOpen(true);
   }
 
-  if (loading) return <LoadingBlock label="Loading business…" />;
-
-  const visibleReviews = reviews.slice(0, reviewsShown);
-  const hasMoreReviews = reviews.length > reviewsShown;
+  const sortedReviews = useMemo(
+    () => sortReviewsByStars(reviews, reviewSort),
+    [reviews, reviewSort]
+  );
   const reviewSynthLabel = biz?.reviewCount
     ? `SYNTHESIZED FROM ${biz.reviewCount} REVIEWS`
     : "SYNTHESIZED FROM REVIEWS";
@@ -326,6 +318,7 @@ export default function BusinessDetailsPage() {
         <div className="mt-8 grid grid-cols-1 gap-6 px-4 md:mt-12 md:grid-cols-12 md:gap-6 md:px-10">
           {/* Left: primary info + AI + reviews */}
           <div className="space-y-12 md:col-span-8">
+            {loading && !biz && <LoadingBlock label="Loading business…" />}
             {biz && (
               <div>
                 <h1 className="text-3xl font-bold tracking-tight text-ink md:text-5xl md:leading-tight">
@@ -444,41 +437,56 @@ export default function BusinessDetailsPage() {
 
             <hr className="border-outline-variant/30" />
 
-            {/* Recent Reviews */}
-            <section>
+            {/* Recent Reviews. Solid card: the page sits on the cafe photo. */}
+            <section className="rounded-2xl bg-white p-6 shadow-l1 md:p-8">
               <div className="mb-6 flex items-center justify-between gap-4">
                 <h2 className="text-2xl font-bold tracking-tight text-ink md:text-[32px] md:leading-tight">
                   Recent Reviews
                 </h2>
                 {reviews.length > 0 && (
-                  <span className="shrink-0 rounded-lg px-4 py-2 font-mono text-xs uppercase tracking-wider text-accent">
-                    Sort by: Relevant
-                  </span>
+                  <label className="flex shrink-0 items-center gap-2 font-mono text-xs uppercase tracking-wider text-accent">
+                    <span>Sort by</span>
+                    <select
+                      value={reviewSort}
+                      aria-label="Sort reviews"
+                      onChange={(event) => {
+                        setReviewSort(event.target.value === "low" ? "low" : "high");
+                      }}
+                      className="rounded-lg border border-accent/20 bg-white px-3 py-2 font-mono text-xs uppercase tracking-wider text-accent"
+                    >
+                      <option value="high">Highest to lowest</option>
+                      <option value="low">Lowest to highest</option>
+                    </select>
+                  </label>
                 )}
               </div>
 
-              {reviewsLoading && <LoadingBlock label="Loading reviews…" />}
+              {reviewsLoading && (
+                <LoadingBlock label="Fetching reviews…" />
+              )}
 
               {!reviewsLoading && reviews.length === 0 && (
-                <p className="text-sm text-muted">
-                  No individual reviews returned for this place yet.
+                <p className="text-sm text-muted" role="status">
+                  {reviewsNote || "No individual reviews returned for this place yet."}
                 </p>
               )}
 
               <div className="space-y-8">
-                {visibleReviews.map((r, i) => (
+                {sortedReviews.map((r, i) => (
                   <ReviewRow key={r.review_id || r.user_id || `${r.author}-${i}`} review={r} />
                 ))}
               </div>
 
-              {hasMoreReviews && (
-                <button
-                  type="button"
-                  onClick={() => setReviewsShown((n) => n + REVIEWS_PAGE)}
-                  className="mt-6 w-full rounded-xl border-2 border-accent/20 py-4 text-xl font-semibold text-accent transition-colors hover:bg-surface-container"
-                >
-                  Load More Reviews
-                </button>
+              {hasMoreReviews ? <div ref={reviewsSentinelRef} className="h-px" aria-hidden="true" /> : null}
+              {reviewsLoadingMore && (
+                <p className="mt-6 text-sm text-muted" role="status">
+                  Loading reviews…
+                </p>
+              )}
+              {!reviewsLoading && !hasMoreReviews && reviews.length > 0 && (
+                <p className="mt-6 text-sm text-muted" role="status">
+                  End of reviews
+                </p>
               )}
             </section>
           </div>
@@ -732,6 +740,22 @@ function parseStars(raw: string): number | null {
   if (!raw) return null;
   const n = Number(String(raw).replace(/[^\d.]/g, ""));
   return Number.isFinite(n) ? n : null;
+}
+
+function sortReviewsByStars(reviews: ReviewItem[], sort: ReviewSort): ReviewItem[] {
+  const ranked = reviews.map((review, index) => ({ review, index }));
+  ranked.sort((a, b) => {
+    const av = parseStars(a.review.stars);
+    const bv = parseStars(b.review.stars);
+    const aMissing = av == null;
+    const bMissing = bv == null;
+    if (aMissing !== bMissing) return aMissing ? 1 : -1;
+    if (av != null && bv != null && av !== bv) {
+      return sort === "high" ? bv - av : av - bv;
+    }
+    return a.index - b.index;
+  });
+  return ranked.map((row) => row.review);
 }
 
 function initialsFrom(name: string): string {

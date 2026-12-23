@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Star, X } from "lucide-react";
-import { fetchBusiness, fetchReviews } from "../../api/client";
+import { fetchBusiness } from "../../api/client";
 import type { BusinessCard, ReviewItem, UiBusiness } from "../../api/types";
 import { DebugLink } from "../../lib/debugQuery";
 import { normalizeBusiness } from "../../lib/normalize";
 import { REVIEW_PAGE_SIZE } from "../../lib/askFace";
+import { usePagedReviews } from "../../lib/usePagedReviews";
 
 export function PlaceLightbox({
   business,
@@ -16,24 +17,17 @@ export function PlaceLightbox({
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
-  const sentinelRef = useRef<HTMLLIElement>(null);
-  const lockRef = useRef(false);
-  const [shown, setShown] = useState(REVIEW_PAGE_SIZE);
-  const [settled, setSettled] = useState(REVIEW_PAGE_SIZE);
   const [detail, setDetail] = useState<UiBusiness | null>(null);
-  const [reviews, setReviews] = useState<ReviewItem[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const [settled, setSettled] = useState(0);
+  const { reviews, initialLoading, loadingMore, hasMore, note, sentinelRef } = usePagedReviews(
+    business.id,
+    scrollerRef
+  );
   const place = detail ?? business;
-  const visible = reviews.slice(0, shown);
-  const hasMore = shown < reviews.length;
 
   useEffect(() => {
-    setShown(REVIEW_PAGE_SIZE);
-    setSettled(REVIEW_PAGE_SIZE);
     setDetail(null);
-    setReviews([]);
-    setLoaded(false);
-    lockRef.current = false;
+    setSettled(0);
     let cancelled = false;
     void (async () => {
       try {
@@ -44,14 +38,6 @@ export function PlaceLightbox({
       } catch {
         /* The rail card still fills the dialog when the catalog has no row. */
       }
-      try {
-        const rev = await fetchReviews(business.id, 20);
-        if (!cancelled) setReviews(Array.isArray(rev.reviews) ? rev.reviews : []);
-      } catch {
-        if (!cancelled) setReviews([]);
-      } finally {
-        if (!cancelled) setLoaded(true);
-      }
     })();
     return () => {
       cancelled = true;
@@ -59,25 +45,8 @@ export function PlaceLightbox({
   }, [business.id]);
 
   useEffect(() => {
-    lockRef.current = false;
-    const root = scrollerRef.current;
-    const sentinel = sentinelRef.current;
-    if (!root || !sentinel || !hasMore) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting) || lockRef.current) return;
-        lockRef.current = true;
-        setShown((count) => Math.min(count + REVIEW_PAGE_SIZE, reviews.length));
-      },
-      { root, rootMargin: "48px" }
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [hasMore, shown, business.id, reviews.length]);
-
-  useEffect(() => {
-    setSettled(shown);
-  }, [shown]);
+    setSettled(reviews.length);
+  }, [reviews.length]);
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -168,7 +137,7 @@ export function PlaceLightbox({
               <Stars value={place.rating} />
               <span className="font-semibold tabular-nums">{place.rating.toFixed(1)}</span>
               <span className="text-muted">
-                {reviews.length || place.reviewCount || "0"} reviews
+                {place.reviewCount || (reviews.length ? String(reviews.length) : "0")} reviews
               </span>
             </p>
           ) : (
@@ -178,7 +147,7 @@ export function PlaceLightbox({
         <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto border-t border-line px-5 py-4">
           <h3 className="text-sm font-semibold text-ink">Reviews</h3>
           <ul className="mt-2 space-y-3">
-            {visible.map((review, index) => (
+            {reviews.map((review, index) => (
               <ReviewRow
                 key={review.review_id || `${review.author}-${index}`}
                 review={review}
@@ -186,13 +155,13 @@ export function PlaceLightbox({
                 delay={index - settled}
               />
             ))}
-            {hasMore ? <li ref={sentinelRef} className="h-px" aria-hidden="true" /> : null}
           </ul>
-          {!loaded ? (
+          {hasMore ? <div ref={sentinelRef} className="h-px" aria-hidden="true" /> : null}
+          {initialLoading || loadingMore ? (
             <p className="mt-4 text-sm text-faint">Loading reviews…</p>
           ) : hasMore ? null : (
-            <p className={shown > REVIEW_PAGE_SIZE ? "review-enter mt-4 text-sm text-faint" : "mt-4 text-sm text-faint"}>
-              End of reviews
+            <p className={reviews.length > REVIEW_PAGE_SIZE ? "review-enter mt-4 text-sm text-faint" : "mt-4 text-sm text-faint"}>
+              {note || "End of reviews"}
             </p>
           )}
         </div>

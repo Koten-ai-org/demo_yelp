@@ -64,6 +64,10 @@ export type ReviewsResponse = {
   business_id: string;
   reviews: ReviewItem[];
   count: number;
+  offset?: number;
+  limit?: number;
+  next_offset?: number;
+  has_more?: boolean;
   source?: string;
   error?: string | null;
 };

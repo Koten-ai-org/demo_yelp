@@ -29,6 +29,14 @@ type ChatLocState = {
   autoSend?: boolean;
 };
 
+let turnSeq = 0;
+
+/** Session-local turn ids. `crypto.randomUUID` is missing outside a secure context. */
+function nextTurnId(): string {
+  turnSeq += 1;
+  return `t${turnSeq}`;
+}
+
 export default function AskPage() {
   const loc = useLocation();
   const nav = useDebugNavigate();
@@ -61,8 +69,8 @@ export default function AskPage() {
     const gen = ++genRef.current;
     const summarize = summaryRef.current;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const userId = crypto.randomUUID();
-    const assistantId = crypto.randomUUID();
+    const userId = nextTurnId();
+    const assistantId = nextTurnId();
     dispatch({
       type: "beginSend",
       query,
@@ -369,8 +377,9 @@ function Hero({
       <div className="pointer-events-none fixed inset-0 z-0 bg-black/20" aria-hidden="true" />
       <div className="landing relative z-10 m-auto w-full">
         <h1 className="hero-title text-center">
-          Ask about <span className="hero-accent">local</span> places
+          Ask About Places in <span className="hero-accent">Philadelphia</span>
         </h1>
+        <p className="photo-label mt-3 text-center text-xs">Powered by Yelp Demo Data</p>
         <p className="hero-lead mx-auto mt-4 text-center">
           Tell us what you're looking for. We'll find places that match your vibe.
         </p>

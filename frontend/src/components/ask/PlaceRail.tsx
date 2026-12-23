@@ -3,7 +3,7 @@ import { MapContainer, Marker, TileLayer, useMap } from "react-leaflet";
 import { List, Map as MapIcon, Star } from "lucide-react";
 import L from "leaflet";
 import type { UiBusiness } from "../../api/types";
-import { escapePinAttr, placeRowMeta } from "../../lib/askFace";
+import { escapePinAttr, pinInitials, placeRowMeta } from "../../lib/askFace";
 import { mapPoints, RAIL_TILE_ATTRIBUTION, RAIL_TILE_URL } from "../../lib/exploreView";
 import { PlaceLightbox } from "./PlaceLightbox";
 
@@ -161,24 +161,36 @@ function ViewTab({
   );
 }
 
+const PIN_W = 40;
+const PIN_H = 52;
+let pinSeq = 0;
+
 function pinIcon(photo: string, name: string, selected: boolean) {
-  const html = photo
-    ? `<img src="${escapePinAttr(photo)}" alt="${escapePinAttr(name)}" data-selected="${selected ? "1" : "0"}" />`
-    : `<span data-selected="${selected ? "1" : "0"}"></span>`;
-  const size = photo ? 44 : 16;
+  const clipId = `pin-face-${pinSeq++}`;
+  const stroke = selected ? "#3e46d4" : "#cfd3dc";
+  const strokeWidth = selected ? "1.6" : "1";
+  const face = photo
+    ? `<image href="${escapePinAttr(photo)}" x="3.5" y="3.5" width="17" height="17" clip-path="url(#${clipId})" preserveAspectRatio="xMidYMid slice"/>`
+    : `<circle cx="12" cy="12" r="8.5" fill="#3e46d4"/><text x="12" y="12.4" text-anchor="middle" dominant-baseline="central" fill="#f7f8ff" font-size="7" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${escapePinAttr(pinInitials(name))}</text>`;
+  const html = `<svg class="place-pin-shape" xmlns="http://www.w3.org/2000/svg" width="${PIN_W}" height="${PIN_H}" viewBox="-1.2 -1.2 26.4 34.4" role="img" aria-label="${escapePinAttr(name)}"><defs><clipPath id="${clipId}"><circle cx="12" cy="12" r="8.5"/></clipPath></defs><path d="M12 0C5.4 0 0 5.4 0 12c0 7.2 12 20 12 20s12-12.8 12-20C24 5.4 18.6 0 12 0z" fill="#ffffff" stroke="${stroke}" stroke-width="${strokeWidth}"/>${face}</svg>`;
   return L.divIcon({
     className: "place-pin",
     html,
-    iconSize: [size, size],
-    iconAnchor: [size / 2, size / 2],
+    iconSize: [PIN_W, PIN_H],
+    iconAnchor: [20, 50],
   });
 }
 
 function InvalidateSize() {
   const map = useMap();
   useEffect(() => {
-    const id = window.requestAnimationFrame(() => map.invalidateSize());
-    return () => window.cancelAnimationFrame(id);
+    const fit = () => map.invalidateSize();
+    const id = window.requestAnimationFrame(fit);
+    const timer = window.setTimeout(fit, 200);
+    return () => {
+      window.cancelAnimationFrame(id);
+      window.clearTimeout(timer);
+    };
   }, [map]);
   return null;
 }
@@ -198,16 +210,16 @@ function PlacesMap({
   }
   const points = plotted.map((row) => [row.lat, row.lng] as [number, number]);
   return (
-    <div className="min-h-48 flex-1 overflow-hidden rounded-card border border-line">
-      <MapContainer center={points[0]} zoom={12} scrollWheelZoom className="h-full min-h-48">
-        <TileLayer attribution={RAIL_TILE_ATTRIBUTION} url={RAIL_TILE_URL} subdomains="abcd" maxZoom={19} />
+    <div className="relative min-h-80 flex-1 overflow-hidden rounded-card border border-line">
+      <MapContainer center={points[0]} zoom={12} scrollWheelZoom className="absolute inset-0 h-full w-full">
+        <TileLayer attribution={RAIL_TILE_ATTRIBUTION} url={RAIL_TILE_URL} maxZoom={19} />
         <InvalidateSize />
         <FitBounds points={points} />
         {plotted.map(({ item, lat, lng }) => (
           <Marker
             key={`${item.id}:${item.id === selectedId ? "1" : "0"}`}
             position={[lat, lng]}
-            icon={pinIcon(item.image, item.title, item.id === selectedId)}
+            icon={pinIcon(item.images[0] || "", item.title, item.id === selectedId)}
             eventHandlers={{ click: () => onSelect(item.id) }}
           />
         ))}
@@ -218,13 +230,20 @@ function PlacesMap({
 
 function FitBounds({ points }: { points: [number, number][] }) {
   const map = useMap();
+  const key = points.map((point) => point.join(",")).join("|");
   useEffect(() => {
-    if (!points.length) return;
-    if (points.length === 1) {
-      map.setView(points[0], 15);
-      return;
-    }
-    map.fitBounds(points, { padding: [36, 36] });
-  }, [map, points]);
+    const id = window.requestAnimationFrame(() => {
+      map.invalidateSize();
+      if (!points.length) return;
+      if (points.length === 1) {
+        map.setView(points[0], 15);
+        return;
+      }
+      map.fitBounds(points, { padding: [36, 36] });
+    });
+    return () => window.cancelAnimationFrame(id);
+    // key is the coordinate list. points is a new array every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, key]);
   return null;
 }

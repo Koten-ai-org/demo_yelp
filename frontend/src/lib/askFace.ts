@@ -3,7 +3,13 @@
 export const COMPOSER_MAX_HEIGHT = 208;
 export const COMPOSER_MAX_LENGTH = 2000;
 export const PUSH_MS = 780;
-export const REVIEW_PAGE_SIZE = 3;
+/** Reviews requested on each infinite-scroll page. */
+export const REVIEW_PAGE_SIZE = 10;
+
+/** The scroll mark requests another page only while a request is idle and more reviews remain. */
+export function shouldRequestNextReviewPage(state: { hasMore: boolean; loading: boolean }): boolean {
+  return state.hasMore && !state.loading;
+}
 
 export const STOPPED_MESSAGE = "You stopped this search.";
 export const NO_MATCH_MESSAGE =
@@ -122,6 +128,14 @@ export function placeRowMeta(categories: string, city: string): string {
 
 export function escapePinAttr(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+}
+
+/** First two letters of the business name. Digits stand in when the name has none. */
+export function pinInitials(name: string): string {
+  const letters = name.match(/\p{L}/gu) ?? [];
+  if (letters.length >= 2) return (letters[0] + letters[1]).toUpperCase();
+  const compact = name.trim().replace(/\s+/g, "").slice(0, 2).toUpperCase();
+  return compact || "?";
 }
 
 export type Bubble =

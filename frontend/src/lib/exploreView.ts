@@ -4,8 +4,12 @@ export const EXPLORE_TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.
 export const EXPLORE_TILE_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a>';
 
-export const RAIL_TILE_URL = "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png";
-export const RAIL_TILE_ATTRIBUTION = "&copy; OpenStreetMap &copy; CARTO";
+// Carto light_all returns an "API key required" tile. Esri still draws streets.
+// Esri's path is {z}/{y}/{x}, which is the opposite of the usual XYZ order.
+export const RAIL_TILE_URL =
+  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}";
+export const RAIL_TILE_ATTRIBUTION =
+  "&copy; Esri, HERE, Garmin, USGS, OSM contributors";
 
 export type ExploreFilterItem = {
   isOpen: boolean | null;

@@ -1,6 +1,7 @@
 """Unit tests for business detail / insight session isolation + reviews verb path."""
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +16,8 @@ from local_guide.detail import (
     normalize_yelp_business_id,
     normalize_yelp_user_id,
     parse_insight_answer,
+    review_fetch_window,
+    review_page_has_more,
     run_business_insight,
     yelp_user_doc_key,
 )
@@ -501,8 +504,423 @@ async def test_fetch_business_reviews_uses_find_verb(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_fetch_business_reviews_reads_text_from_get_snippet(monkeypatch):
+    """Project has stars only. Review text comes from get snippet JSON."""
+    snippet = json.dumps(
+        {
+            "review_id": "pYSLCr1S1lR0aU2UlRilxA",
+            "business_id": "bP8UcyrWB_8jVv5Wfaolag",
+            "user_id": "gXLTS8ftAAAA",
+            "stars": 3,
+            "date": "2014-11-18 00:47:45",
+            "text": "The patio was loud and the food was fine.",
+        }
+    )
+
+    class Data:
+        async def find(self, body, **kwargs):
+            assert body["entity_type"] == "Review"
+            return VerbResult(
+                verb="find",
+                ok=True,
+                status_code=200,
+                req_id="r1",
+                body={
+                    "result": {
+                        "node_ids": ["n_809c945b69f5aa"],
+                        "items": [
+                            {
+                                "doc_key": "pYSLCr1S1lR0aU2UlRilxA",
+                                "source": "pYSLCr1S1lR0aU2UlRilxA",
+                                "type": "Review",
+                            }
+                        ],
+                    }
+                },
+                error=None,
+            )
+
+        async def verb(self, name, body, **kwargs):
+            if name == "project":
+                return VerbResult(
+                    verb="project",
+                    ok=True,
+                    status_code=200,
+                    req_id="r2",
+                    body={
+                        "result": {
+                            "rows": [
+                                {
+                                    "doc_key": "pYSLCr1S1lR0aU2UlRilxA",
+                                    "id": "n_809c945b69f5aa",
+                                    "stars": 3,
+                                    "user_id": "gXLTS8ftAAAA",
+                                }
+                            ]
+                        }
+                    },
+                    error=None,
+                )
+            if name == "get":
+                assert body["ids"] == ["n_809c945b69f5aa"]
+                assert body["include"] == ["body"]
+                return VerbResult(
+                    verb="get",
+                    ok=True,
+                    status_code=200,
+                    req_id="r3",
+                    body={
+                        "result": {
+                            "items": [
+                                {
+                                    "doc_key": "pYSLCr1S1lR0aU2UlRilxA",
+                                    "id": "n_809c945b69f5aa",
+                                    "snippet": snippet,
+                                    "type": "Review",
+                                }
+                            ]
+                        }
+                    },
+                    error=None,
+                )
+            raise AssertionError(f"unexpected verb {name}")
+
+    async def fake_n1ql(*_args, **_kwargs):
+        return []
+
+    async def fake_runtime():
+        return SimpleNamespace(
+            config=SimpleNamespace(
+                target=SimpleNamespace(bucket="yelp-demo", scope="_default", collection="_default"),
+                settings=SimpleNamespace(mode="analytics"),
+            ),
+            data=Data(),
+        )
+
+    monkeypatch.setenv("COUCHBASE_QUERY_URL", "http://127.0.0.1:8093")
+    monkeypatch.setattr("local_guide.detail.get_runtime", fake_runtime)
+    monkeypatch.setattr("local_guide.detail.n1ql_hydrate_keys", fake_n1ql)
+
+    out = await fetch_business_reviews("bP8UcyrWB_8jVv5Wfaolag", limit=5)
+    assert out["count"] == 1
+    assert out["source"] == "zeus_find+project+get"
+    assert out["reviews"][0]["text"] == "The patio was loud and the food was fine."
+    assert out["reviews"][0]["stars"] == "3"
+    assert out["reviews"][0]["date"] == "2014-11-18 00:47:45"
+    assert out["error"] is None
+
+
+@pytest.mark.asyncio
+async def test_fetch_business_reviews_uses_item_graph_id(monkeypatch):
+    """Find can omit result.node_ids and put the graph id on items[].id."""
+    calls: list[list[str]] = []
+
+    class Data:
+        async def find(self, body, **kwargs):
+            return VerbResult(
+                verb="find",
+                ok=True,
+                status_code=200,
+                req_id="r1",
+                body={
+                    "result": {
+                        "node_ids": [],
+                        "items": [
+                            {
+                                "doc_key": "NgwQAQD_nnkULfpyDwvgtw",
+                                "id": "n_d57b5856761690",
+                                "source": "NgwQAQD_nnkULfpyDwvgtw",
+                                "type": "Review",
+                            }
+                        ],
+                    }
+                },
+                error=None,
+            )
+
+        async def verb(self, name, body, **kwargs):
+            if name == "project":
+                return VerbResult(
+                    verb="project",
+                    ok=True,
+                    status_code=200,
+                    req_id="r2",
+                    body={"result": {"rows": []}},
+                    error=None,
+                )
+            if name == "get":
+                calls.append(list(body["ids"]))
+                return VerbResult(
+                    verb="get",
+                    ok=True,
+                    status_code=200,
+                    req_id="r3",
+                    body={
+                        "result": {
+                            "items": [
+                                {
+                                    "doc_key": "NgwQAQD_nnkULfpyDwvgtw",
+                                    "id": "n_d57b5856761690",
+                                    "snippet": json.dumps(
+                                        {
+                                            "review_id": "NgwQAQD_nnkULfpyDwvgtw",
+                                            "stars": 4,
+                                            "text": "Aldo's sandwiches are the reason we go.",
+                                            "date": "2016-12-08 20:27:07",
+                                        }
+                                    ),
+                                }
+                            ]
+                        }
+                    },
+                    error=None,
+                )
+            raise AssertionError(name)
+
+    async def fake_runtime():
+        return SimpleNamespace(
+            config=SimpleNamespace(
+                target=SimpleNamespace(bucket="yelp-demo", scope="_default", collection="_default"),
+                settings=SimpleNamespace(mode="analytics"),
+            ),
+            data=Data(),
+        )
+
+    monkeypatch.delenv("COUCHBASE_QUERY_URL", raising=False)
+    monkeypatch.setattr("local_guide.detail.get_runtime", fake_runtime)
+    out = await fetch_business_reviews("I79keuDOkqf1CFjYDMRMNg", limit=5)
+    assert calls == [["n_d57b5856761690"]]
+    assert out["count"] == 1
+    assert out["reviews"][0]["text"] == "Aldo's sandwiches are the reason we go."
+
+
+@pytest.mark.asyncio
+async def test_fetch_business_reviews_gets_text_in_small_batches(monkeypatch):
+    ids = [f"n_{i:02d}" for i in range(6)]
+    batches: list[list[str]] = []
+
+    class Data:
+        async def find(self, body, **kwargs):
+            return VerbResult(
+                verb="find",
+                ok=True,
+                status_code=200,
+                req_id="r1",
+                body={
+                    "result": {
+                        "node_ids": ids,
+                        "items": [
+                            {"doc_key": f"rev{i}", "id": nid, "type": "Review"}
+                            for i, nid in enumerate(ids)
+                        ],
+                    }
+                },
+                error=None,
+            )
+
+        async def verb(self, name, body, **kwargs):
+            if name == "project":
+                return VerbResult(
+                    verb="project",
+                    ok=True,
+                    status_code=200,
+                    req_id="r2",
+                    body={"result": {"rows": [{"doc_key": f"rev{i}", "stars": 5} for i in range(6)]}},
+                    error=None,
+                )
+            if name == "get":
+                batches.append(list(body["ids"]))
+                items = []
+                for nid in body["ids"]:
+                    i = ids.index(nid)
+                    items.append(
+                        {
+                            "id": nid,
+                            "doc_key": f"rev{i}",
+                            "snippet": json.dumps(
+                                {"review_id": f"rev{i}", "stars": 5, "text": f"Review {i}"}
+                            ),
+                        }
+                    )
+                return VerbResult(
+                    verb="get",
+                    ok=True,
+                    status_code=200,
+                    req_id="r3",
+                    body={"result": {"items": items, "missing_node_ids": []}},
+                    error=None,
+                )
+            raise AssertionError(name)
+
+    async def fake_runtime():
+        return SimpleNamespace(
+            config=SimpleNamespace(
+                target=SimpleNamespace(bucket="yelp-demo", scope="_default", collection="_default"),
+                settings=SimpleNamespace(mode="analytics"),
+            ),
+            data=Data(),
+        )
+
+    monkeypatch.delenv("COUCHBASE_QUERY_URL", raising=False)
+    monkeypatch.setattr("local_guide.detail.get_runtime", fake_runtime)
+    out = await fetch_business_reviews("I79keuDOkqf1CFjYDMRMNg", limit=20)
+    assert batches == [ids[:5], ids[5:]]
+    assert out["count"] == 6
+    assert [r["text"] for r in out["reviews"]] == [f"Review {i}" for i in range(6)]
+
+
+def test_review_fetch_window_marks_the_end_without_another_page():
+    find_limit, start, stop = review_fetch_window(0, 10)
+    assert (find_limit, start, stop) == (11, 0, 10)
+    assert review_page_has_more(11, stop) is True
+    assert review_page_has_more(10, stop) is False
+    assert review_page_has_more(4, stop) is False
+
+    find_limit, start, stop = review_fetch_window(10, 10)
+    assert (find_limit, start, stop) == (21, 10, 20)
+    assert review_page_has_more(21, stop) is True
+    assert review_page_has_more(14, stop) is False
+
+    # The last window that still fits under the find cap.
+    find_limit, start, stop = review_fetch_window(195, 10)
+    assert (find_limit, start, stop) == (200, 195, 200)
+    assert review_page_has_more(200, stop) is False
+
+    # Past the cap there is no find, and nothing left to request.
+    assert review_fetch_window(200, 10) == (0, 200, 200)
+    assert review_fetch_window(240, 10) == (0, 240, 240)
+
+
+@pytest.mark.asyncio
+async def test_fetch_business_reviews_returns_the_next_page_only(monkeypatch):
+    """Offset selects the next batch. A short find sets has_more false."""
+    ids = [f"n_{i:02d}" for i in range(6)]
+    find_limits: list[int] = []
+    got_ids: list[list[str]] = []
+
+    class Data:
+        async def find(self, body, **kwargs):
+            find_limits.append(body["limit"])
+            return VerbResult(
+                verb="find",
+                ok=True,
+                status_code=200,
+                req_id="r1",
+                body={
+                    "result": {
+                        "node_ids": ids,
+                        "items": [
+                            {"doc_key": f"rev{i}", "id": nid, "type": "Review"}
+                            for i, nid in enumerate(ids)
+                        ],
+                    }
+                },
+                error=None,
+            )
+
+        async def verb(self, name, body, **kwargs):
+            if name == "project":
+                return VerbResult(
+                    verb="project",
+                    ok=True,
+                    status_code=200,
+                    req_id="r2",
+                    body={
+                        "result": {
+                            "rows": [
+                                {"doc_key": f"rev{ids.index(nid)}", "id": nid, "stars": 4}
+                                for nid in body["ids"]
+                            ]
+                        }
+                    },
+                    error=None,
+                )
+            if name == "get":
+                got_ids.append(list(body["ids"]))
+                items = []
+                for nid in body["ids"]:
+                    i = ids.index(nid)
+                    items.append(
+                        {
+                            "id": nid,
+                            "doc_key": f"rev{i}",
+                            "snippet": json.dumps(
+                                {"review_id": f"rev{i}", "stars": 4, "text": f"Review {i}"}
+                            ),
+                        }
+                    )
+                return VerbResult(
+                    verb="get",
+                    ok=True,
+                    status_code=200,
+                    req_id="r3",
+                    body={"result": {"items": items, "missing_node_ids": []}},
+                    error=None,
+                )
+            raise AssertionError(name)
+
+    async def fake_runtime():
+        return SimpleNamespace(
+            config=SimpleNamespace(
+                target=SimpleNamespace(bucket="yelp-demo", scope="_default", collection="_default"),
+                settings=SimpleNamespace(mode="analytics"),
+            ),
+            data=Data(),
+        )
+
+    monkeypatch.delenv("COUCHBASE_QUERY_URL", raising=False)
+    monkeypatch.setattr("local_guide.detail.get_runtime", fake_runtime)
+
+    first = await fetch_business_reviews("I79keuDOkqf1CFjYDMRMNg", limit=2, offset=0)
+    assert find_limits == [3]
+    assert got_ids == [ids[:2]]
+    assert [row["text"] for row in first["reviews"]] == ["Review 0", "Review 1"]
+    assert first["has_more"] is True
+    assert first["next_offset"] == 2
+
+    second = await fetch_business_reviews("I79keuDOkqf1CFjYDMRMNg", limit=2, offset=4)
+    assert find_limits == [3, 7]
+    assert got_ids[-1] == ids[4:]
+    assert [row["text"] for row in second["reviews"]] == ["Review 4", "Review 5"]
+    assert second["has_more"] is False
+    assert second["next_offset"] == 6
+
+    done = await fetch_business_reviews("I79keuDOkqf1CFjYDMRMNg", limit=10, offset=200)
+    assert find_limits == [3, 7]
+    assert done["reviews"] == []
+    assert done["has_more"] is False
+
+
+@pytest.mark.asyncio
+async def test_api_business_reviews_passes_offset(monkeypatch, client):
+    seen: dict[str, int] = {}
+
+    async def fake_fetch(business_id, *, limit=20, offset=0):
+        seen["limit"] = limit
+        seen["offset"] = offset
+        return {
+            "business_id": business_id,
+            "reviews": [],
+            "count": 0,
+            "offset": offset,
+            "limit": limit,
+            "next_offset": offset + limit,
+            "has_more": False,
+            "source": "zeus_find",
+            "error": None,
+            "ai_process_result": False,
+        }
+
+    monkeypatch.setattr("local_guide.app.fetch_business_reviews", fake_fetch)
+    res = client.get("/api/business/biz%3Aabc/reviews", params={"limit": 10, "offset": 20})
+    assert res.status_code == 200
+    assert seen == {"limit": 10, "offset": 20}
+    assert res.json()["has_more"] is False
+
+
+@pytest.mark.asyncio
 async def test_api_business_reviews_endpoint(monkeypatch, client):
-    async def fake_fetch(business_id, *, limit=20):
+    async def fake_fetch(business_id, *, limit=20, offset=0):
         return {
             "business_id": business_id,
             "reviews": [

@@ -1,6 +1,7 @@
 """Business detail + AI review insight helpers."""
 from __future__ import annotations
 
+import json
 import logging
 import re
 import uuid
@@ -66,6 +67,66 @@ _BULLET = re.compile(r"^\s*[-*•]\s+(.+)$", re.MULTILINE)
 
 DEFAULT_REVIEW_LIMIT = 20
 MAX_REVIEW_LIMIT = 50
+# find_nodes rejects a limit above this. V2 find does not forward offset.
+ZEUS_FIND_MAX = 200
+
+
+def review_fetch_window(
+    offset: int,
+    limit: int,
+    *,
+    cap: int = ZEUS_FIND_MAX,
+) -> tuple[int, int, int]:
+    """Return ``(find_limit, start, stop)`` for one review page.
+
+    ``stop`` is exclusive. ``find_limit`` includes one row past ``stop`` when
+    the Zeus cap allows it, so a short find is the end of the reviews and the
+    client does not send another request. ``find_limit`` of 0 means the offset
+    is already past the cap.
+    """
+    off = max(0, int(offset))
+    lim = max(1, int(limit))
+    if off >= cap:
+        return 0, off, off
+    stop = min(off + lim, cap)
+    find_limit = min(stop + 1, cap)
+    return find_limit, off, stop
+
+
+def review_page_has_more(found: int, stop: int) -> bool:
+    """True when the find returned a row past this page."""
+    return found > stop
+
+
+def _review_page(
+    business_id: str,
+    reviews: list[dict[str, str]],
+    *,
+    offset: int,
+    limit: int,
+    next_offset: int,
+    has_more: bool,
+    source: str,
+    error: str | None,
+    sources: list[str] | None = None,
+    req_id: str = "",
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "business_id": business_id,
+        "reviews": reviews,
+        "count": len(reviews),
+        "offset": offset,
+        "limit": limit,
+        "next_offset": next_offset,
+        "has_more": has_more,
+        "source": source,
+        "req_id": req_id,
+        "ai_process_result": False,
+        "error": error,
+    }
+    if sources is not None:
+        body["sources"] = sources
+    return body
 # Graph project often omits review body; N1QL USE KEYS fills text/date.
 _REVIEW_N1QL_FIELDS = (
     "text",
@@ -439,12 +500,16 @@ def _find_result_keys(body: Any) -> tuple[list[str], list[str]]:
     node_ids: list[str] = []
     for raw in result.get("node_ids") or []:
         s = _str_field(raw)
-        if s:
+        if s and s not in node_ids:
             node_ids.append(s)
     doc_keys: list[str] = []
     for item in result.get("items") or []:
         if not isinstance(item, dict):
             continue
+        # Some find bodies omit result.node_ids and only put the graph id on the item.
+        item_id = _str_field(item.get("id"))
+        if (item_id.startswith("n_") or item_id.startswith("file::")) and item_id not in node_ids:
+            node_ids.append(item_id)
         dk = _str_field(item.get("doc_key") or item.get("source") or item.get("id"))
         if dk and not dk.startswith("n_") and not dk.startswith("file::"):
             doc_keys.append(dk)
@@ -470,6 +535,91 @@ def _project_rows(body: Any) -> list[dict[str, Any]]:
     return [r for r in rows if isinstance(r, dict) and not r.get("missing")]
 
 
+def _review_match_key(row: dict[str, Any]) -> str:
+    return _str_field(row.get("review_id") or row.get("doc_key") or row.get("name"))
+
+
+def _rows_have_review_text(rows: list[dict[str, Any]]) -> bool:
+    usable = [r for r in rows if isinstance(r, dict)]
+    return bool(usable) and all(_str_field(r.get("text")) for r in usable)
+
+
+def _snippet_review_docs(body: Any) -> list[dict[str, Any]]:
+    """Review fields from a V2 ``get`` item ``snippet`` (JSON text of the source doc).
+
+    Graph ``project`` returns stars and ids. The review body is on the source
+    document, which ``get`` puts in ``snippet`` when N1QL cannot hydrate it.
+    """
+    if not isinstance(body, dict):
+        return []
+    result = body.get("result") if isinstance(body.get("result"), dict) else body
+    if not isinstance(result, dict):
+        return []
+    docs: list[dict[str, Any]] = []
+    for item in result.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        snippet = item.get("snippet")
+        doc: dict[str, Any] | None = None
+        if isinstance(snippet, dict):
+            doc = dict(snippet)
+        elif isinstance(snippet, str) and snippet.strip():
+            try:
+                parsed = json.loads(snippet)
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, dict):
+                doc = parsed
+        if not doc:
+            continue
+        if not _str_field(doc.get("doc_key")):
+            carried = _str_field(item.get("doc_key") or item.get("source"))
+            if carried:
+                doc["doc_key"] = carried
+        if not _str_field(doc.get("review_id")) and _str_field(doc.get("doc_key")):
+            doc["review_id"] = doc["doc_key"]
+        docs.append(doc)
+    return docs
+
+
+def _merge_snippet_docs(
+    rows: list[dict[str, Any]],
+    snippets: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Fill empty review fields from snippet docs. Snippets stand alone when project is empty."""
+    if not rows:
+        return list(snippets)
+    by_key: dict[str, dict[str, Any]] = {}
+    for doc in snippets:
+        key = _review_match_key(doc)
+        if key:
+            by_key[key] = doc
+    merged: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        extra = by_key.get(_review_match_key(row))
+        if not extra:
+            merged.append(row)
+            continue
+        filled = dict(row)
+        for field in (
+            "text",
+            "date",
+            "stars",
+            "user_id",
+            "review_id",
+            "business_id",
+            "useful",
+            "funny",
+            "cool",
+        ):
+            if not _str_field(filled.get(field)) and extra.get(field) is not None:
+                filled[field] = extra[field]
+        merged.append(filled)
+    return merged
+
+
 def _target_triple(rt) -> tuple[str, str, str]:
     target = rt.config.target
     return (
@@ -477,6 +627,24 @@ def _target_triple(rt) -> tuple[str, str, str]:
         str(getattr(target, "scope", "") or "_default"),
         str(getattr(target, "collection", "") or "_default"),
     )
+
+
+# A 20-id get marks most review nodes missing and returns only a few snippets.
+_GET_REVIEW_BATCH = 5
+
+
+def _missing_node_ids(body: Any) -> list[str]:
+    if not isinstance(body, dict):
+        return []
+    result = body.get("result") if isinstance(body.get("result"), dict) else body
+    if not isinstance(result, dict):
+        return []
+    missing: list[str] = []
+    for raw in result.get("missing_node_ids") or []:
+        s = _str_field(raw)
+        if s and s not in missing:
+            missing.append(s)
+    return missing
 
 
 def _mode(rt) -> str:
@@ -490,43 +658,101 @@ async def _data_verb(rt, name: str, body: dict):
     return await rt.data.verb(name, body, mode_header=mode)
 
 
+async def _load_review_snippets(rt, node_ids: list[str]) -> list[dict[str, Any]]:
+    """Read review source JSON via ``get``, in small batches.
+
+    One ``get`` of every review id returns a handful of snippets and marks the
+    rest missing. Batches of five return the text. Ids still marked missing
+    are tried once more, alone.
+    """
+    docs: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    async def pull(ids: list[str]) -> list[str]:
+        if not ids:
+            return []
+        try:
+            got = await _data_verb(rt, "get", {"ids": ids, "include": ["body"]})
+        except Exception as e:
+            logger.warning("fetch_business_reviews get failed: %s", e)
+            return []
+        if not got.ok:
+            logger.warning(
+                "fetch_business_reviews get failed: %s",
+                got.error or got.status_code,
+            )
+            return []
+        for doc in _snippet_review_docs(got.body):
+            key = _review_match_key(doc)
+            if key and key in seen:
+                continue
+            if key:
+                seen.add(key)
+            docs.append(doc)
+        return _missing_node_ids(got.body)
+
+    missing: list[str] = []
+    for start in range(0, len(node_ids), _GET_REVIEW_BATCH):
+        missing.extend(await pull(node_ids[start : start + _GET_REVIEW_BATCH]))
+    for nid in missing:
+        await pull([nid])
+    return docs
+
+
 async def fetch_business_reviews(
     business_id: str,
     *,
     limit: int = DEFAULT_REVIEW_LIMIT,
+    offset: int = 0,
 ) -> dict[str, Any]:
-    """Fetch reviews for a business via Zeus V2 ``find`` (no LLM).
+    """Fetch one page of reviews for a business via Zeus V2 ``find`` (no LLM).
 
     Uses ``rt.data.find`` with ``entity_type=Review`` and ``where.business_id``.
-    Review body text lives on source docs, so when ``COUCHBASE_QUERY_URL`` is
-    set we hydrate with N1QL ``USE KEYS``. Falls back to ``project`` on find
-    node ids when N1QL is unavailable.
+    V2 find ignores ``offset`` and returns the first ``limit`` rows, so the
+    find limit covers this page plus one extra row. That extra row sets
+    ``has_more``. Only this page is hydrated. Review body text lives on
+    source docs, so when ``COUCHBASE_QUERY_URL`` is set we hydrate with N1QL
+    ``USE KEYS``. Falls back to ``project`` on find node ids when N1QL is
+    unavailable.
     """
     raw_id = (business_id or "").strip()
     bare = normalize_yelp_business_id(raw_id)
     lim = max(1, min(int(limit or DEFAULT_REVIEW_LIMIT), MAX_REVIEW_LIMIT))
+    find_limit, start, stop = review_fetch_window(int(offset or 0), lim)
+
+    def pack(
+        reviews: list[dict[str, str]],
+        *,
+        source: str,
+        error: str | None,
+        has_more: bool = False,
+        sources: list[str] | None = None,
+        req_id: str = "",
+        page_business_id: str | None = None,
+    ) -> dict[str, Any]:
+        return _review_page(
+            bare if page_business_id is None else page_business_id,
+            reviews,
+            offset=start,
+            limit=lim,
+            next_offset=stop,
+            has_more=has_more,
+            source=source,
+            error=error,
+            sources=sources,
+            req_id=req_id,
+        )
+
     if not bare:
-        return {
-            "business_id": raw_id,
-            "reviews": [],
-            "count": 0,
-            "source": "none",
-            "error": "empty business_id",
-            "ai_process_result": False,
-        }
+        return pack([], source="none", error="empty business_id", page_business_id=raw_id)
+    if find_limit <= 0:
+        return pack([], source="zeus_find", error=None)
 
     try:
         rt = await get_runtime()
     except Exception as e:
         logger.warning("fetch_business_reviews runtime failed: %s", e)
-        return {
-            "business_id": bare,
-            "reviews": [],
-            "count": 0,
-            "source": "error",
-            "error": str(e),
-            "ai_process_result": False,
-        }
+        return pack([], source="error", error=str(e))
 
     find_res = await _data_verb(
         rt,
@@ -534,23 +760,24 @@ async def fetch_business_reviews(
         {
             "entity_type": "Review",
             "where": {"business_id": bare},
-            "limit": lim,
+            "limit": find_limit,
         },
     )
     if not find_res.ok:
         err = find_res.error or f"find status {find_res.status_code}"
         logger.warning("fetch_business_reviews find failed: %s", err)
-        return {
-            "business_id": bare,
-            "reviews": [],
-            "count": 0,
-            "source": "zeus_find",
-            "error": err,
-            "req_id": find_res.req_id or "",
-            "ai_process_result": False,
-        }
+        return pack(
+            [],
+            source="zeus_find",
+            error=err,
+            req_id=find_res.req_id or "",
+        )
 
     node_ids, doc_keys = _find_result_keys(find_res.body)
+    found = max(len(node_ids), len(doc_keys))
+    has_more = review_page_has_more(found, stop)
+    node_ids = node_ids[start:stop]
+    doc_keys = doc_keys[start:stop]
     rows: list[dict[str, Any]] = []
     source = "zeus_find"
     sources: list[str] = ["zeus_find"]
@@ -585,6 +812,17 @@ async def fetch_business_reviews(
             if rows:
                 source = "zeus_find+project"
                 sources.append("zeus_project")
+
+    # Project stores stars, not the review body. get.snippet is the source JSON.
+    if node_ids and not _rows_have_review_text(rows):
+        snippets = await _load_review_snippets(rt, node_ids[:lim])
+        if snippets:
+            rows = _merge_snippet_docs(rows, snippets)
+            sources.append("zeus_get")
+            if "zeus_project" in sources:
+                source = "zeus_find+project+get"
+            elif source == "zeus_find":
+                source = "zeus_find+get"
 
     # Batch-join User docs via entity_fk user_id (N1QL USE KEYS user:<id>).
     # Soft-fail: reviews still render with generic author if users missing.
@@ -662,16 +900,14 @@ async def fetch_business_reviews(
         if len(reviews) >= lim:
             break
 
-    return {
-        "business_id": bare,
-        "reviews": reviews,
-        "count": len(reviews),
-        "source": source,
-        "sources": sources,
-        "req_id": find_res.req_id or "",
-        "ai_process_result": False,
-        "error": None,
-    }
+    return pack(
+        reviews,
+        source=source,
+        error=None,
+        has_more=has_more and len(reviews) > 0,
+        sources=sources,
+        req_id=find_res.req_id or "",
+    )
 
 
 def _isolated_detail_chat_id() -> str:

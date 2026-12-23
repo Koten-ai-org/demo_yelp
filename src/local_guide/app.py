@@ -171,9 +171,14 @@ def create_app() -> FastAPI:
     async def api_business_reviews(
         business_id: str,
         limit: int = Query(default=DEFAULT_REVIEW_LIMIT, ge=1, le=MAX_REVIEW_LIMIT),
+        offset: int = Query(default=0, ge=0, le=10_000),
     ):
-        """Direct V2 find of Review entities (no LLM). Soft-fails empty on Zeus blips."""
-        result = await fetch_business_reviews(business_id, limit=limit)
+        """Direct V2 find of Review entities (no LLM). Soft-fails empty on Zeus blips.
+
+        ``offset`` selects the next page. ``has_more`` is false once that page
+        reaches the end, so the client stops requesting.
+        """
+        result = await fetch_business_reviews(business_id, limit=limit, offset=offset)
         # Soft-fail: always 200 with reviews[] so the SPA can render empty state.
         return result
 

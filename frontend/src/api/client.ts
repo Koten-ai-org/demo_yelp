@@ -279,26 +279,63 @@ export async function fetchBusiness(businessId: string) {
   return { business };
 }
 
-export async function fetchReviews(businessId: string, limit = 20): Promise<ReviewsResponse> {
+/** Business page. Zeus find, separate from the lightbox catalog lookup. */
+export async function fetchBusinessPage(businessId: string, signal?: AbortSignal) {
+  const res = await fetch(`/api/business/${encodeURIComponent(businessId)}`, { signal });
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(agentErrorMessage(body, res.status));
+  const business =
+    body && typeof body === "object"
+      ? (body as { business?: BusinessCard | null }).business
+      : null;
+  if (!business || !business.name) throw new Error("Business not found");
+  return { business };
+}
+
+/** Reviews for one business. GET /api/business/{id}/reviews runs the Zeus find. */
+export async function fetchReviews(
+  businessId: string,
+  limit = 20,
+  signal?: AbortSignal,
+  offset = 0
+): Promise<ReviewsResponse> {
+  const cap = Math.max(1, Math.min(limit, 50));
+  const start = Math.max(0, Math.floor(offset) || 0);
   const empty: ReviewsResponse = {
     business_id: businessId,
     reviews: [],
     count: 0,
-    source: "sample",
+    offset: start,
+    limit: cap,
+    next_offset: start,
+    has_more: false,
+    source: "empty",
   };
   try {
-    await delay(160);
-    const business = findBusiness(businessId);
-    if (!business) return { ...empty, source: "empty" };
-    const reviews = reviewsFor(business).slice(0, Math.max(1, Math.min(limit, 50)));
+    const res = await fetch(
+      `/api/business/${encodeURIComponent(businessId)}/reviews?limit=${cap}&offset=${start}`,
+      { signal }
+    );
+    const body: unknown = await res.json().catch(() => null);
+    if (!res.ok || !body || typeof body !== "object") {
+      return { ...empty, source: "error", error: `reviews failed (${res.status})` };
+    }
+    const data = body as ReviewsResponse;
+    const reviews = Array.isArray(data.reviews) ? data.reviews : [];
+    const hasMore = typeof data.has_more === "boolean" ? data.has_more : reviews.length >= cap;
     return {
-      business_id: business.business_id || businessId,
+      business_id: data.business_id || businessId,
       reviews,
-      count: reviews.length,
-      source: "sample",
-      error: null,
+      count: typeof data.count === "number" ? data.count : reviews.length,
+      offset: start,
+      limit: cap,
+      next_offset: typeof data.next_offset === "number" ? data.next_offset : start + cap,
+      has_more: hasMore && reviews.length > 0,
+      source: data.source,
+      error: data.error ?? null,
     };
   } catch (e) {
+    if (isAbortError(e)) throw e;
     return {
       ...empty,
       source: "error",
