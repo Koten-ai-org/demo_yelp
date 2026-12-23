@@ -266,6 +266,14 @@ def _normalize_row(row: Any) -> dict[str, str] | None:
     if bid:
         card["business_id"] = bid
 
+    # Graph id for a later project of latitude/longitude. Search strips it
+    # after that hydrate so the public card stays a listing.
+    for key in ("node_id", "id"):
+        node_id = _first_str(row, (key,))
+        if _is_graph_node_id(node_id):
+            card["node_id"] = node_id
+            break
+
     rating = _first_str(row, RATING_KEYS)
     if rating:
         card["rating"] = rating
@@ -324,18 +332,27 @@ def _normalize_row(row: Any) -> dict[str, str] | None:
 def _collect_arrays(obj: Any, found: list) -> None:
     if isinstance(obj, list):
         for item in obj:
-            if isinstance(item, dict):
+            if not isinstance(item, dict):
+                continue
+            # search hits are {node, score}. The business fields, including the
+            # graph id used to project latitude and longitude, live on node.
+            node = item.get("node")
+            if isinstance(node, dict) and not _first_str(item, NAME_KEYS):
+                found.append(node)
+            else:
                 found.append(item)
         return
     if not isinstance(obj, dict):
         return
     # Pipeline envelopes nest the row list under dicts, e.g.
-    # result_json.data.rows.rows. Walk those dicts; a list is the row set.
-    for key in ("rows", "items", "results", "data", "businesses", "matches", "nodes"):
+    # result_json.data.rows.rows or result_json.cards.rows. Walk those dicts;
+    # a list is the row set.
+    for key in ("rows", "items", "results", "data", "businesses", "matches", "nodes", "cards"):
         val = obj.get(key)
         if isinstance(val, (list, dict)):
             _collect_arrays(val, found)
-    for key in ("return", "output"):
+    # find/search put the row list at result.items. return/output are older names.
+    for key in ("return", "output", "result"):
         val = obj.get(key)
         if isinstance(val, dict):
             _collect_arrays(val, found)

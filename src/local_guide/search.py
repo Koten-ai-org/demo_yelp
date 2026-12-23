@@ -15,12 +15,13 @@ from local_guide.answer_parser import parse_markdown_answer, structured_answer_t
 from local_guide.chat_store import CHATS, chat_lock, persist_chat
 from local_guide.chat_trace import inspector_envelope
 from local_guide.n1ql_hydrate import (
+    _coord_text,
     apply_coordinate_rows,
     business_doc_keys,
     n1ql_hydrate_keys,
     query_service_from_env,
 )
-from local_guide.results_parser import extract_businesses
+from local_guide.results_parser import _canonicalize_business_id, extract_businesses
 from local_guide.zeus_config import env_text, get_runtime
 
 logger = logging.getLogger("local_guide.search")
@@ -355,12 +356,22 @@ async def _attach_coordinates(rt, cards: list) -> None:
     """
     if not cards:
         return
+    try:
+        await _hydrate_coordinates_n1ql(rt, cards)
+        await _project_coordinates(rt, cards)
+    finally:
+        for card in cards:
+            if isinstance(card, dict):
+                card.pop("node_id", None)
+
+
+async def _hydrate_coordinates_n1ql(rt, cards: list) -> None:
     pending = [
         card
         for card in cards
         if isinstance(card, dict)
         and str(card.get("business_id") or "").strip()
-        and not (str(card.get("latitude") or "").strip() and str(card.get("longitude") or "").strip())
+        and _needs_coordinates(card)
     ]
     if not pending:
         return
@@ -395,6 +406,132 @@ async def _attach_coordinates(rt, cards: list) -> None:
     filled = apply_coordinate_rows(cards, rows)
     if filled:
         logger.info("filled coordinates on %d search cards", filled)
+
+
+def _needs_coordinates(card: dict) -> bool:
+    return not (
+        _coord_text(card.get("latitude")) and _coord_text(card.get("longitude"))
+    )
+
+
+def _needs_business_id(card: dict) -> bool:
+    return not str(card.get("business_id") or "").strip()
+
+
+async def _project_coordinates(rt, cards: list) -> None:
+    """Fill latitude/longitude and a missing Yelp id from the Business field map.
+
+    Pipeline ``cards.rows`` carry the graph node id, not coordinates or the
+    Yelp ``business_id``. ``project`` on that id returns ``latitude``,
+    ``longitude``, and ``doc_key``. ``doc_key`` is the bare Yelp id. A card
+    that leaves here without one is routed as a name slug, and reviews find
+    nothing.
+    """
+    pending = [
+        card
+        for card in cards
+        if isinstance(card, dict)
+        and str(card.get("node_id") or "").strip()
+        and (_needs_coordinates(card) or _needs_business_id(card))
+    ]
+    if not pending:
+        return
+    from local_guide.detail import _data_verb
+
+    ids: list[str] = []
+    seen: set[str] = set()
+    for card in pending:
+        node_id = str(card.get("node_id") or "").strip()
+        if node_id not in seen:
+            seen.add(node_id)
+            ids.append(node_id)
+    filled = 0
+    identified = 0
+    for start in range(0, len(ids), 20):
+        coords, ids_filled = await _apply_project_batch(
+            rt, _data_verb, pending, ids[start : start + 20]
+        )
+        filled += coords
+        identified += ids_filled
+    # A multi-id project can mark a live node missing. The same id alone
+    # still returns latitude, longitude, and doc_key, so retry cards that
+    # are still missing either.
+    for card in pending:
+        if not _needs_coordinates(card) and not _needs_business_id(card):
+            continue
+        node_id = str(card.get("node_id") or "").strip()
+        if not node_id:
+            continue
+        coords, ids_filled = await _apply_project_batch(rt, _data_verb, pending, [node_id])
+        filled += coords
+        identified += ids_filled
+    if filled:
+        logger.info("filled coordinates from project on %d search cards", filled)
+    if identified:
+        logger.info("filled business_id from project on %d search cards", identified)
+
+
+async def _apply_project_batch(rt, verb, cards: list, ids: list[str]) -> tuple[int, int]:
+    """Project one batch. Copy coordinates and a missing Yelp id onto the cards."""
+    if not ids:
+        return 0, 0
+    try:
+        proj = await verb(
+            rt,
+            "project",
+            {"ids": ids, "fields": ["latitude", "longitude", "doc_key"]},
+        )
+    except Exception as exc:
+        logger.warning("coordinate project failed: %s", exc)
+        return 0, 0
+    if not getattr(proj, "ok", False):
+        logger.warning(
+            "coordinate project failed: %s",
+            getattr(proj, "error", None) or getattr(proj, "status_code", ""),
+        )
+        return 0, 0
+    body = proj.body if isinstance(proj.body, dict) else {}
+    result = body.get("result") if isinstance(body.get("result"), dict) else body
+    raw_rows = []
+    if isinstance(result, dict):
+        raw_rows = result.get("rows") or result.get("items") or []
+    rows = raw_rows if isinstance(raw_rows, list) else []
+    by_node: dict[str, tuple[str, str, str]] = {}
+    by_doc: dict[str, tuple[str, str]] = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("missing"):
+            continue
+        lat = _coord_text(row.get("latitude"))
+        lon = _coord_text(row.get("longitude"))
+        bid = _canonicalize_business_id(str(row.get("doc_key") or ""))
+        if not bid and not (lat and lon):
+            continue
+        node_id = str(row.get("node_id") or row.get("id") or "").strip()
+        if node_id:
+            by_node.setdefault(node_id, (lat, lon, bid))
+        doc_key = str(row.get("doc_key") or "").strip()
+        if doc_key and lat and lon:
+            by_doc.setdefault(doc_key, (lat, lon))
+    filled = 0
+    identified = 0
+    for card in cards:
+        if not isinstance(card, dict):
+            continue
+        node_hit = by_node.get(str(card.get("node_id") or "").strip())
+        lat, lon, bid = node_hit if node_hit is not None else ("", "", "")
+        if node_hit is None:
+            pair = by_doc.get(str(card.get("business_id") or "").strip())
+            if pair is None:
+                continue
+            lat, lon = pair
+        if bid and _needs_business_id(card):
+            card["business_id"] = bid
+            identified += 1
+        if not (lat and lon) or not _needs_coordinates(card):
+            continue
+        card["latitude"], card["longitude"] = lat, lon
+        filled += 1
+    return filled, identified
 
 
 def _catalog_text(doc: dict) -> str:

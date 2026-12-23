@@ -44,6 +44,9 @@ def test_committed_config_has_no_secret_fields() -> None:
     assert "password" not in config["zeus"]
     assert config["settings"]["mode"] == "ZEUS_MODE"
     assert config["settings"]["durable_sessions"] is False
+    card_rule = config["settings"]["tenant_rules"]["business_card_fields"]
+    for field in ("stars", "review_count", "latitude", "longitude"):
+        assert field in card_rule
     assert config["llm"]["base_url"] == "LLM_BASE_URL"
     assert config["llm"]["model"] == "LLM_MODEL"
     assert config["llm"]["api_key_env"] == "LLM_API_KEY"

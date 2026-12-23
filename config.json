@@ -26,7 +26,10 @@
     "durable_sessions": false,
     "ai_process_result": false,
     "max_rounds": 12,
-    "ignore_user_tool_path_hints": true
+    "ignore_user_tool_path_hints": true,
+    "tenant_rules": {
+      "business_card_fields": "Before return, project every Business you keep. Request stars, review_count, latitude, and longitude on that doc_key or node id. Copy only values the project returns. Omit a field the row does not contain."
+    }
   },
   "session": {
     "semantic_cache": {

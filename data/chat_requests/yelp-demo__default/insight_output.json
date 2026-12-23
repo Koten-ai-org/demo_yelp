@@ -1,0 +1,61 @@
+{
+  "_format": "zeus.insight_output.v1",
+  "id": "yelp-listings-v1",
+  "title": "Yelp listing cards",
+  "rules": [
+    "Use only values present in the Zeus tool results already in this conversation.",
+    "One object per business you keep. Omit a business that does not match the question.",
+    "If the tool result is empty, return an empty items array and say so in text.",
+    "Do not invent a name, a city, a rating, or a review count."
+  ],
+  "text": {
+    "type": "string",
+    "description": "Short answer for the chat. Name the count and the most useful fact. Leave the places to items.",
+    "max_chars": 600
+  },
+  "items": {
+    "type": "array",
+    "description": "One object per business to show in the listings. Drop rows that do not answer the question.",
+    "min_items": 0,
+    "max_items": 20,
+    "items": {
+      "type": "object",
+      "additional_properties": false,
+      "required": ["name"],
+      "fields": {
+        "name": {
+          "type": "string",
+          "description": "Business name copied from the tool result."
+        },
+        "business_id": {
+          "type": ["string", "null"],
+          "description": "Yelp business id from the tool result, or null if absent."
+        },
+        "categories": {
+          "type": ["string", "null"],
+          "description": "Category text from the tool result, or null if absent."
+        },
+        "city": {
+          "type": ["string", "null"],
+          "description": "City from the tool result, or null if absent."
+        },
+        "state": {
+          "type": ["string", "null"],
+          "description": "State from the tool result, or null if absent."
+        },
+        "rating": {
+          "type": ["number", "null"],
+          "description": "Star rating from the tool result, or null if absent."
+        },
+        "review_count": {
+          "type": ["integer", "null"],
+          "description": "Review count from the tool result, or null if absent."
+        },
+        "address": {
+          "type": ["string", "null"],
+          "description": "Street address from the tool result, or null if absent."
+        }
+      }
+    }
+  }
+}

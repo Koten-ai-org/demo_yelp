@@ -112,6 +112,117 @@ def test_extract_from_hops_when_tool_calls_absent():
     assert cards[0]["name"] == "Hop Cafe"
 
 
+def test_extract_cards_rows_for_listings():
+    """Current pipeline hops put listing rows at result_json.cards.rows."""
+    trace = {
+        "hops": [
+            {
+                "name": "pipeline",
+                "result_json": {
+                    "status": "ok",
+                    "cards": {
+                        "doc_keys": [
+                            "elHqNTiGlUk6gBVS45mkLg",
+                            "missing-doc",
+                        ],
+                        "node_ids": ["n_941ab462e89b06"],
+                        "rows": [
+                            {
+                                "name": "Four Green Fields Curtis Hixon Park",
+                                "city": "Tampa",
+                                "state": "FL",
+                                "stars": 3.5,
+                                "review_count": 57,
+                                "doc_key": "elHqNTiGlUk6gBVS45mkLg",
+                                "id": "n_941ab462e89b06",
+                                "node_id": "n_941ab462e89b06",
+                                "card": "Four Green Fields Curtis Hixon Park (city=Tampa, stars=3.5)",
+                            },
+                            {
+                                "doc_key": "missing-doc",
+                                "id": "n_missing",
+                                "missing": True,
+                                "node_id": "n_missing",
+                            },
+                        ],
+                    },
+                },
+            }
+        ]
+    }
+    cards = extract_businesses(trace)
+    assert len(cards) == 1
+    assert cards[0]["name"] == "Four Green Fields Curtis Hixon Park"
+    assert cards[0]["city"] == "Tampa"
+    assert cards[0]["state"] == "FL"
+    assert cards[0]["rating"] == "3.5"
+    assert cards[0]["review_count"] == "57"
+    assert cards[0]["business_id"] == "elHqNTiGlUk6gBVS45mkLg"
+    assert cards[0]["node_id"] == "n_941ab462e89b06"
+
+
+def test_extract_search_scored_nodes_keep_the_graph_node():
+    """A search hop stores each business under result.items[].node, plus a score."""
+    trace = {
+        "hops": [
+            {
+                "name": "search",
+                "result_json": {
+                    "result": {
+                        "items": [
+                            {
+                                "node": {
+                                    "doc_key": "bP8UcyrWB_8jVv5Wfaolag",
+                                    "id": "n_e2477f3b06189c",
+                                    "name": "Galerie Restaurant",
+                                    "source": "bP8UcyrWB_8jVv5Wfaolag",
+                                    "type": "Business",
+                                },
+                                "score": 0.74,
+                            }
+                        ]
+                    }
+                },
+            }
+        ]
+    }
+    cards = extract_businesses(trace)
+    assert len(cards) == 1
+    assert cards[0]["name"] == "Galerie Restaurant"
+    assert cards[0]["business_id"] == "bP8UcyrWB_8jVv5Wfaolag"
+    assert cards[0]["node_id"] == "n_e2477f3b06189c"
+
+
+def test_extract_find_result_items_keep_the_graph_node():
+    """A find hop stores businesses at result_json.result.items, without coordinates."""
+    trace = {
+        "hops": [
+            {
+                "name": "find",
+                "result_json": {
+                    "result": {
+                        "items": [
+                            {
+                                "doc_key": "c6uQt1YDKKhAtIA4_rFVCw",
+                                "id": "n_7cd2d152261d54",
+                                "name": "Gentle Dentistry",
+                                "source": "c6uQt1YDKKhAtIA4_rFVCw",
+                                "type": "Business",
+                            }
+                        ]
+                    }
+                },
+            }
+        ]
+    }
+    cards = extract_businesses(trace)
+    assert len(cards) == 1
+    assert cards[0]["name"] == "Gentle Dentistry"
+    assert cards[0]["business_id"] == "c6uQt1YDKKhAtIA4_rFVCw"
+    assert cards[0]["node_id"] == "n_7cd2d152261d54"
+    assert "latitude" not in cards[0]
+
+
 def test_extract_nested_pipeline_rows():
     """Zeus pipeline hops wrap businesses at result_json.data.rows.rows."""
     trace = {

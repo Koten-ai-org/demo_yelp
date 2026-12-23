@@ -308,7 +308,281 @@ async def test_coordinate_hydrate_logs_when_the_query_service_is_unset(monkeypat
         await search_mod._attach_coordinates(runtime, cards)
 
     assert "latitude" not in cards[0]
+    assert "node_id" not in cards[0]
     assert any("COUCHBASE_QUERY_URL is unset" in rec.message for rec in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_project_fills_coordinates_when_n1ql_is_unset(monkeypatch):
+    from local_guide import search as search_mod
+
+    monkeypatch.setattr(search_mod, "query_service_from_env", lambda: None)
+    runtime = SimpleNamespace(
+        config=SimpleNamespace(
+            target=SimpleNamespace(bucket="yelp-demo", scope="_default", collection="_default")
+        )
+    )
+    cards = [
+        {
+            "name": "Four Green Fields Curtis Hixon Park",
+            "business_id": "elHqNTiGlUk6gBVS45mkLg",
+            "node_id": "n_941ab462e89b06",
+        }
+    ]
+    seen: dict = {}
+
+    class _Proj:
+        ok = True
+        error = None
+        status_code = 200
+        body = {
+            "result": {
+                "rows": [
+                    {
+                        "id": "n_941ab462e89b06",
+                        "node_id": "n_941ab462e89b06",
+                        "doc_key": "elHqNTiGlUk6gBVS45mkLg",
+                        "latitude": 27.9484138,
+                        "longitude": -82.4611228,
+                    }
+                ]
+            }
+        }
+
+    async def fake_verb(_rt, name, body):
+        seen["name"] = name
+        seen["ids"] = list(body.get("ids") or [])
+        seen["fields"] = list(body.get("fields") or [])
+        return _Proj()
+
+    monkeypatch.setattr("local_guide.detail._data_verb", fake_verb)
+
+    await search_mod._attach_coordinates(runtime, cards)
+
+    assert seen["name"] == "project"
+    assert seen["ids"] == ["n_941ab462e89b06"]
+    assert "latitude" in seen["fields"] and "longitude" in seen["fields"]
+    assert cards[0]["latitude"] == "27.9484138"
+    assert cards[0]["longitude"] == "-82.4611228"
+    assert "node_id" not in cards[0]
+
+
+@pytest.mark.asyncio
+async def test_project_retries_a_node_the_batch_marked_missing(monkeypatch):
+    """A multi-id project can flag a live node missing. One id still has coordinates."""
+    from local_guide import search as search_mod
+
+    monkeypatch.setattr(search_mod, "query_service_from_env", lambda: None)
+    runtime = SimpleNamespace(
+        config=SimpleNamespace(
+            target=SimpleNamespace(bucket="yelp-demo", scope="_default", collection="_default")
+        )
+    )
+    cards = [
+        {"name": "Margaritas Mexican Restaurant", "business_id": "Jxe_xzKI4vFNHG_mG-04jg", "node_id": "n_a360a7a1020c9d"},
+        {"name": "Jerk Hut Restaurant", "business_id": "_c-dGNiPXl82X0765DZsmA", "node_id": "n_1df6887760607d"},
+    ]
+    calls: list[list[str]] = []
+
+    class _Proj:
+        def __init__(self, rows):
+            self.ok = True
+            self.error = None
+            self.status_code = 200
+            self.body = {"result": {"rows": rows}}
+
+    async def fake_verb(_rt, name, body):
+        assert name == "project"
+        ids = list(body.get("ids") or [])
+        calls.append(ids)
+        if ids == ["n_a360a7a1020c9d", "n_1df6887760607d"]:
+            return _Proj([
+                {"id": "n_a360a7a1020c9d", "missing": True, "doc_key": "n_a360a7a1020c9d"},
+                {
+                    "id": "n_1df6887760607d",
+                    "doc_key": "_c-dGNiPXl82X0765DZsmA",
+                    "latitude": 28.0538042,
+                    "longitude": -82.4467522,
+                },
+            ])
+        return _Proj([
+            {
+                "id": ids[0],
+                "doc_key": "Jxe_xzKI4vFNHG_mG-04jg",
+                "latitude": 27.9272327,
+                "longitude": -82.453347,
+            }
+        ])
+
+    monkeypatch.setattr("local_guide.detail._data_verb", fake_verb)
+
+    await search_mod._attach_coordinates(runtime, cards)
+
+    assert calls == [["n_a360a7a1020c9d", "n_1df6887760607d"], ["n_a360a7a1020c9d"]]
+    assert cards[0]["latitude"] == "27.9272327"
+    assert cards[0]["longitude"] == "-82.453347"
+    assert cards[1]["latitude"] == "28.0538042"
+    assert cards[1]["longitude"] == "-82.4467522"
+    assert cards[0]["business_id"] == "Jxe_xzKI4vFNHG_mG-04jg"
+    assert cards[1]["business_id"] == "_c-dGNiPXl82X0765DZsmA"
+    assert "node_id" not in cards[0]
+    assert "node_id" not in cards[1]
+
+
+@pytest.mark.asyncio
+async def test_project_stamps_yelp_business_id_from_doc_key(monkeypatch):
+    """Pipeline rows only have a graph id. Reviews need the Yelp id on doc_key."""
+    from local_guide import search as search_mod
+
+    monkeypatch.setattr(search_mod, "query_service_from_env", lambda: None)
+    runtime = SimpleNamespace(
+        config=SimpleNamespace(
+            target=SimpleNamespace(bucket="yelp-demo", scope="_default", collection="_default")
+        )
+    )
+    cards = [
+        {"name": "O Sandwiches", "node_id": "n_d2f593557c60bd"},
+        {
+            "name": "Already Identified",
+            "business_id": "keep-this-id",
+            "node_id": "n_keep",
+        },
+    ]
+
+    class _Proj:
+        ok = True
+        error = None
+        status_code = 200
+        body = {
+            "result": {
+                "rows": [
+                    {
+                        "id": "n_d2f593557c60bd",
+                        "node_id": "n_d2f593557c60bd",
+                        "name": "O Sandwiches",
+                        "doc_key": "qHBakpsiwB0doJ39Oo_h-Q",
+                        "latitude": 39.9340448,
+                        "longitude": -75.1582971,
+                    },
+                    {
+                        "id": "n_keep",
+                        "doc_key": "other-yelp-id",
+                        "latitude": 9,
+                        "longitude": 8,
+                    },
+                ]
+            }
+        }
+
+    async def fake_verb(_rt, name, body):
+        assert name == "project"
+        assert "doc_key" in (body.get("fields") or [])
+        return _Proj()
+
+    monkeypatch.setattr("local_guide.detail._data_verb", fake_verb)
+
+    await search_mod._attach_coordinates(runtime, cards)
+
+    assert cards[0]["business_id"] == "qHBakpsiwB0doJ39Oo_h-Q"
+    assert cards[0]["latitude"] == "39.9340448"
+    assert cards[0]["longitude"] == "-75.1582971"
+    assert cards[1]["business_id"] == "keep-this-id"
+    assert cards[1]["latitude"] == "9"
+    assert cards[1]["longitude"] == "8"
+    assert "node_id" not in cards[0]
+    assert "node_id" not in cards[1]
+
+
+@pytest.mark.asyncio
+async def test_project_fills_business_id_when_coordinates_are_already_present(monkeypatch):
+    from local_guide import search as search_mod
+
+    monkeypatch.setattr(search_mod, "query_service_from_env", lambda: None)
+    runtime = SimpleNamespace(
+        config=SimpleNamespace(
+            target=SimpleNamespace(bucket="yelp-demo", scope="_default", collection="_default")
+        )
+    )
+    cards = [
+        {
+            "name": "Cafe Saigon",
+            "node_id": "n_saigon",
+            "latitude": "39.95",
+            "longitude": "-75.16",
+        }
+    ]
+    seen: dict = {}
+
+    class _Proj:
+        ok = True
+        error = None
+        status_code = 200
+        body = {
+            "result": {
+                "rows": [
+                    {
+                        "id": "n_saigon",
+                        "doc_key": "biz:yelp:saigon-real-id",
+                        "latitude": 1,
+                        "longitude": 2,
+                    }
+                ]
+            }
+        }
+
+    async def fake_verb(_rt, name, body):
+        seen["ids"] = list(body.get("ids") or [])
+        return _Proj()
+
+    monkeypatch.setattr("local_guide.detail._data_verb", fake_verb)
+
+    await search_mod._attach_coordinates(runtime, cards)
+
+    assert seen["ids"] == ["n_saigon"]
+    assert cards[0]["business_id"] == "saigon-real-id"
+    assert cards[0]["latitude"] == "39.95"
+    assert cards[0]["longitude"] == "-75.16"
+
+
+@pytest.mark.asyncio
+async def test_project_ignores_a_graph_doc_key(monkeypatch):
+    from local_guide import search as search_mod
+
+    monkeypatch.setattr(search_mod, "query_service_from_env", lambda: None)
+    runtime = SimpleNamespace(
+        config=SimpleNamespace(
+            target=SimpleNamespace(bucket="yelp-demo", scope="_default", collection="_default")
+        )
+    )
+    cards = [{"name": "No Source Key", "node_id": "n_blank"}]
+
+    class _Proj:
+        ok = True
+        error = None
+        status_code = 200
+        body = {
+            "result": {
+                "rows": [
+                    {
+                        "id": "n_blank",
+                        "doc_key": "n_blank",
+                        "latitude": 10,
+                        "longitude": 20,
+                    }
+                ]
+            }
+        }
+
+    async def fake_verb(_rt, _name, _body):
+        return _Proj()
+
+    monkeypatch.setattr("local_guide.detail._data_verb", fake_verb)
+
+    await search_mod._attach_coordinates(runtime, cards)
+
+    assert "business_id" not in cards[0]
+    assert cards[0]["latitude"] == "10"
+    assert cards[0]["longitude"] == "20"
 
 
 def test_auth_mode_prefers_env_then_file(monkeypatch):

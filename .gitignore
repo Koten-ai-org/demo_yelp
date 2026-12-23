@@ -8,6 +8,8 @@ data/chats.jsonl
 data/demo/
 data/chat_requests/**
 !data/chat_requests/.gitkeep
+!data/chat_requests/yelp-demo__default/
+!data/chat_requests/yelp-demo__default/insight_output.json
 frontend/node_modules/
 frontend/dist/
 frontend/public/business-images/
